@@ -83,6 +83,7 @@ jobs:
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v3.1.1
         with:
+          # exe 単体の添付は外さない。更新の確認と取得が名前で探している（src/update/models.cr）。
           files: |
             KxSleepKeeper.exe
             ${{ steps.package.outputs.path }}

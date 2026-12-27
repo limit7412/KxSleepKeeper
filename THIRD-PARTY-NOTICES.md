@@ -11,6 +11,20 @@ KxSleepKeeper は次のソフトウェアを静的リンクまたはコード同
 Crystal のランタイムと標準ライブラリを含む。
 Crystal 自体が同梱する Boehm GC（MIT 系のライセンス）と PCRE2（BSD ライセンス）を併せて含む。
 
+## OpenSSL
+
+- ライセンス: Apache License 2.0
+- https://github.com/openssl/openssl
+
+更新の確認と取得で行う HTTPS 通信に使う。Crystal の Windows 配布物が同梱するものを静的リンクしている。
+
+## zlib
+
+- ライセンス: zlib License
+- https://github.com/madler/zlib
+
+HTTP の応答の展開に使う。Crystal の Windows 配布物が同梱するものを静的リンクしている。
+
 ## OpenVR SDK
 
 - ライセンス: BSD 3-Clause License
@@ -26,7 +40,7 @@ KxSleepKeeper は OpenVR のヘッダに記述された関数テーブルの構�
 - ライセンス: MIT License
 - https://github.com/limit7412/KxNotifyUtils
 
-常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、ビルドとリリースの手順）を移植している。
+常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、更新、ビルドとリリースの手順）を移植している。
 
 ## KxSleepKeeper
 

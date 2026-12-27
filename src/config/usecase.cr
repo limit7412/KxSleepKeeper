@@ -22,8 +22,9 @@ module Config
   class Usecase
     Log = ::Log.for("config")
 
-    LOG_LEVELS = %w[trace debug info notice warn error fatal none]
-    LANGUAGES  = %w[auto ja en]
+    LOG_LEVELS      = %w[trace debug info notice warn error fatal none]
+    LANGUAGES       = %w[auto ja en]
+    UPDATE_CHANNELS = %w[stable test]
 
     # 検証を通った設定を各 usecase へ流すためのフック。
     # composition root がスナップショットの差し替えを登録する。
@@ -117,7 +118,7 @@ module Config
     #
     # 利用者が設定画面から保存する save とは分けてある。
     # あちらは全項目を画面で確かめたうえでの明示的な上書きである。
-    # こちらは SteamVR の同期から、利用者の操作を伴わずに走る。
+    # こちらは SteamVR の同期や更新の確認から、利用者の操作を伴わずに走る。
     # メモリ上のスナップショットで全体を置き換えると、その間の手編集を警告なしに失う。
     #
     # 渡すブロックは、書き戻す元になる設定を受け取って、記録を載せ替えたものを返す。
@@ -171,8 +172,8 @@ module Config
       rescue ex : IO::Error | JSON::Error
         # 書き出せなかった。読み取り専用、容量の不足、一時的なロックがこれにあたる。
         # ここで抜けると、記録が動作へ反映されないまま呼び出し側にも伝わらない。
-        # 自動起動の登録なら決着がつかず、60 秒ごとの登録し直しが続く。
-        # 書けなかった経路へ畳む。
+        # 自動起動の登録なら決着がつかず 60 秒ごとの登録し直しが続き、
+        # 更新の通知なら書き直しの保留も立たない。書けなかった経路へ畳む。
         Log.warn(exception: ex) { "設定ファイルへ書き出せなかったため反映だけを行う: #{@repository.path}" }
         apply_record(yield @current)
         return false
@@ -213,11 +214,14 @@ module Config
 
     # 記録を載せた設定を動作へ反映する。
     #
-    # on_apply は呼ばない。あれは設定全体を各 usecase へ配り直すものである。
-    # record が触るのは steamvr のような、そこで配られない項目だけである。
+    # on_apply は呼ばない。あれは設定全体を各 usecase へ配り直すものであり、
+    # チャンネルを変えたときの更新の確認までを行う。
+    # record が触るのは steamvr と update.notified_version、
+    # すなわちどれもそこで配られない項目だけである。
     #
     # 呼ぶと実害がある。記録が書けない間は 60 秒ごとに書き直しを試みるため、
-    # そのたびに設定全体の再適用が走る。
+    # そのたびに設定全体の再適用が走り、未確認のチャンネルがあれば
+    # 24 時間ごとのはずの更新の確認まで毎分走ることになる。
     private def apply_record(root : Root) : Nil
       errors = validate(root)
       unless errors.empty?
@@ -235,6 +239,12 @@ module Config
       end
       unless LANGUAGES.includes?(root.language)
         errors << ValidationError.new("全般", "language は #{LANGUAGES.join(" / ")} のいずれかで指定する")
+      end
+      unless UPDATE_CHANNELS.includes?(root.update.channel)
+        errors << ValidationError.new(
+          "全般",
+          "update.channel は #{UPDATE_CHANNELS.join(" / ")} のいずれかで指定する",
+        )
       end
       errors
     end

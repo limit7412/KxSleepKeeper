@@ -23,6 +23,26 @@ module Config
     end
   end
 
+  # 更新の確認の設定。
+  class UpdateSection
+    include JSON::Serializable
+
+    property check_enabled : Bool = true
+
+    # 追うチャンネル。"stable" は安定版だけ、"test" はプレリリースも見る。
+    property channel : String = "stable"
+
+    # バルーンで知らせ済みの版のタグ。
+    #
+    # アプリが書き込む記録であり、利用者が編集する項目ではない。
+    # 起動のたびに知らせ直さないために残す。本体は SteamVR の自動起動で立ち上がるため、
+    # 覚えておかないと VR を始めるたびに同じ更新のバルーンが出る。
+    property notified_version : String = ""
+
+    def initialize
+    end
+  end
+
   # 設定ファイル全体。
   #
   # 機能ごとの設定は、機能を足すときにセクションとして足す。
@@ -31,6 +51,7 @@ module Config
     include JSON::Serializable
 
     property steamvr : SteamVRSection = SteamVRSection.new
+    property update : UpdateSection = UpdateSection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"
@@ -55,6 +76,13 @@ module Config
       copy.steamvr.auto_launch_registered = registered
       copy.steamvr.last_exe_path = exe_path
       copy.steamvr.auto_launch_configured = configured
+      copy
+    end
+
+    # 知らせ済みの版の記録だけを差し替えた新しいスナップショットを返す。
+    def with_update_notified(tag : String) : Root
+      copy = dup_snapshot
+      copy.update.notified_version = tag
       copy
     end
   end

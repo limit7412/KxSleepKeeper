@@ -18,12 +18,28 @@ module Runtime
 
     # メニュー項目。数値はメニューの項目 ID として使う。
     enum Command
-      OpenConfigFile    = 1
-      ReloadConfig      = 2
-      RegisterSteamVR   = 3
-      UnregisterSteamVR = 4
-      OpenLogDirectory  = 5
-      Quit              = 6
+      OpenConfigFile    =  1
+      ReloadConfig      =  2
+      RegisterSteamVR   =  3
+      UnregisterSteamVR =  4
+      OpenLogDirectory  =  5
+      Quit              =  6
+      CheckUpdate       =  7
+      DownloadUpdate    =  8
+      ApplyUpdate       =  9
+      OpenReleasePage   = 10
+    end
+
+    # 更新の進み具合。メニューに出す項目を選ぶために持つ。
+    enum UpdateState
+      # 新しい版は見つかっていない。取得の項目は出さない。
+      None
+      # 見つかっており、置き換えに使えるアセットがある。
+      Available
+      # 取得の最中である。押し直せないよう項目は出すが選べなくする。
+      Downloading
+      # 取得して検証まで済んでいる。何もしなければ次の起動で置き換わる。
+      Staged
     end
 
     # メニューが選ばれたときに呼ぶフック。
@@ -44,6 +60,13 @@ module Runtime
     end
 
     property steamvr_registered : Bool = false
+
+    property update_state : UpdateState = UpdateState::None
+    # 新しい版のリリースページを開けるか。
+    #
+    # 取得の項目とは別に持つ。実行ファイルが添付されていないリリースでは取得の項目を
+    # 出せないため、これが無いと、新しい版を知らせたのに進む先がメニューに無くなる。
+    property release_page_available : Bool = false
 
     getter? quit_requested : Bool = false
 
@@ -252,6 +275,10 @@ module Runtime
         end
         append(menu, Command::OpenLogDirectory, I18n.t("tray.menu.open_logs"))
         separator(menu)
+        append(menu, Command::CheckUpdate, I18n.t("tray.menu.check_update"))
+        append_update_action(menu)
+        append(menu, Command::OpenReleasePage, I18n.t("tray.menu.open_release_page")) if @release_page_available
+        separator(menu)
         append(menu, Command::Quit, I18n.t("tray.menu.quit"))
 
         point = uninitialized LibWin32::Point
@@ -290,6 +317,23 @@ module Runtime
     def close_menu : Nil
       return unless @menu_open
       LibWin32.end_menu
+    end
+
+    # 更新の進み具合に応じて、取得か適用のどちらかを出す。
+    #
+    # 両方を並べない。取得していないものは適用できず、
+    # 取得したものをもう一度取る意味も無い。
+    private def append_update_action(menu : LibWin32::Handle) : Nil
+      case @update_state
+      in .none?
+        # 出す項目が無い。
+      in .available?
+        append(menu, Command::DownloadUpdate, I18n.t("tray.menu.download_update"))
+      in .downloading?
+        append(menu, Command::DownloadUpdate, I18n.t("tray.menu.downloading_update"), enabled: false)
+      in .staged?
+        append(menu, Command::ApplyUpdate, I18n.t("tray.menu.apply_update"))
+      end
     end
 
     private def append(menu : LibWin32::Handle, command : Command, label : String, enabled = true) : Nil

@@ -13,6 +13,10 @@ require "./runtime/win32"
 require "./steamvr/openvr_repository"
 require "./steamvr/repository"
 require "./steamvr/usecase"
+require "./update/installer"
+require "./update/models"
+require "./update/repository"
+require "./update/usecase"
 
 # composition root。
 # 設定の解決、アダプタの選択、usecase への依存注入をここで一度だけ行う。
@@ -26,6 +30,27 @@ module KxSleepKeeper
   class Application
     # 多重起動の抑止に使う名前付きミューテックス。
     SINGLE_INSTANCE_NAME = "Local\\KxSleepKeeper"
+
+    # 置き換えて起動したプロセスが常駐へ入ったことを伝える名前付きイベント。
+    READY_EVENT_NAME = "Local\\KxSleepKeeper.Ready"
+
+    # その知らせを待つ期限。
+    #
+    # 通常は 1 秒かからずに解ける。長く取ってあるのは、置き換えた直後の exe が
+    # 初回の実行であり、Defender の検査がそこへ乗るためである。
+    #
+    # 短すぎても壊れはしない。期限が来たら抑止を取り直しにいき、
+    # 子が握っていれば取れず、こちらが引く。判断はミューテックスに任せてある。
+    READY_TIMEOUT = 20.seconds
+
+    # 知らせが来たかを見に行く間隔。
+    READY_POLL = 100.milliseconds
+
+    # リリースページとして開いてよい URL の先頭。
+    #
+    # 開く URL は GitHub API の応答から来る。シェルへ渡す前に、
+    # このリポジトリのリリースページであることを確かめる。
+    RELEASE_PAGE_PREFIX = "https://github.com/limit7412/KxSleepKeeper/releases/"
 
     def initialize
       # ログを最初に立てる。
@@ -50,6 +75,45 @@ module KxSleepKeeper
       @steamvr_sync_pending = false
       # 設定へ書けなかった SteamVR の記録。書ける機会に書き直すために持つ。
       @steamvr_record_pending = nil.as({Bool, String}?)
+      # 設定を書く役目を別のプロセスへ渡したか。
+      # 渡した後は書かない。同じ一時ファイルを 2 つのプロセスが使うことになる。
+      @config_handed_over = false
+      # 置き換えに失敗して実行ファイルが正規のパスに無いか。
+      # 復旧は利用者が手で行うため、常駐している間は下がらない。
+      @update_broken = false
+      # その旨を知らせ済みか。起動時に起きた場合は言語がまだ決まっていないので、後で知らせ直す。
+      @update_broken_notified = false
+
+      # User-Agent の無い要求を GitHub API は拒む。実行中の版が分かる形にしておく。
+      # 確認と取得は同じ境界を使う。相手は同じ GitHub である。
+      update_repository = Update::GitHubRepository.new("KxSleepKeeper/#{VERSION}")
+      @update = Update::Usecase.new(update_repository)
+      # 確認が走っている間か。押し直しや周期の重なりで多重に投げないために持つ。
+      @update_checking = false
+      # 確認の最中に来た要求。終わってから改めて確認するために覚える。
+      @update_recheck = false
+      @update_recheck_manual = false
+      # 直近の確認の結末（抑止前）。
+      # 保留していた手動の要求へ、確認を投げ直さずに応えるために持つ。
+      @update_last_result = nil.as(Update::CheckResult?)
+      # 直近の確認でバルーンを出せたか。押した側への応答が済んでいるかの判断に使う。
+      @update_last_notified = false
+      # 知らせた版を設定へ書けていないか。書けた機会に書き直すために持つ。
+      @update_record_pending = false
+      # 取得と置き換え。
+      @installer = Update::Installer.new(
+        update_repository,
+        VERSION,
+        Runtime::Paths.executable_path,
+        Runtime::Paths.staged_executable_path,
+        Runtime::Paths.previous_executable_path,
+      )
+      # 取得が走っている間か。押し直しで二重に取りに行かないために持つ。
+      @update_downloading = false
+      # 取得して検証まで済んだ版のタグ。表示と適用の判断に使う。
+      @update_staged_tag = nil.as(String?)
+      # 覚えてある結末がどのチャンネルのものか。今の設定と突き合わせるために持つ。
+      @update_last_channel = nil.as(String?)
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -75,9 +139,28 @@ module KxSleepKeeper
         Log.error { "トレイを作れなかった。操作する手立てが無いため起動を終える" }
         return
       end
+      # 置き換えたときに残る古い実行ファイルは、次の起動、つまりここで消す。
+      @installer.discard_previous
+      # 取得の途中で終了した場合、片方だけが残る。ここで片付ける。
+      @installer.discard_incomplete
       load_config
+
+      # 取得しておいた更新があれば、ここで置き換えて新しい exe へ渡す。
+      #
+      # 多重起動の抑止より後に置く。既に常駐しているプロセスがある状態で置き換えると、
+      # 起動した新しい側が抑止に当たって即座に終わり、置き換えだけが済んだ形になる。
+      # 抑止を通ってから、ミューテックスを手放して渡す。
+      #
+      # 設定を読んだ後に置く。取得しておいたものが今のチャンネルの対象かを見るためである。
+      # 取得と置き換えの間には、設定を変えて再起動するだけの間がある。
+      # トレイと設定を持っていても退避の妨げにはならない。どちらもファイルを開いたままにしない。
+      return if hand_over_to_staged.finished?
+
+      # 置き換えに失敗して実行ファイルが無いままなら、ここで知らせる。
+      notify_update_broken
       start_steamvr
-      Log.info { "常駐へ入った" }
+      # ここまで来れば常駐へ入る。置き換えて起動された場合、渡した側がこれを待っている。
+      signal_ready
       main_loop
     ensure
       shutdown
@@ -91,12 +174,46 @@ module KxSleepKeeper
       {% end %}
     end
 
+    # 置き換えのために手放した抑止を取り直す。
+    # 手放した後で新しい exe を起動できなかった場合に呼ぶ。
+    # 取り直せたかを返す。取れなければ別のプロセスが常駐に入っている。
+    private def reacquire_single_instance : Bool
+      {% if flag?(:windows) %}
+        Runtime::Win32.acquire_single_instance(SINGLE_INSTANCE_NAME)
+      {% else %}
+        true
+      {% end %}
+    end
+
+    # 置き換えのために抑止を手放す。
+    private def release_single_instance : Nil
+      {% if flag?(:windows) %}
+        Runtime::Win32.release_single_instance
+      {% end %}
+    end
+
+    # 常駐へ入ったことを、置き換えて起動した側へ伝える。
+    #
+    # 呼ぶのは run の最後の 1 か所だけとする。
+    # ここより手前には抑止に掛かる、トレイを作れない、また置き換えへ入るという
+    # 引き返す経路があり、そのどれかで終わるプロセスに「常駐へ入った」と言わせるわけにはいかない。
+    private def signal_ready : Nil
+      {% if flag?(:windows) %}
+        Runtime::Win32.signal_ready(READY_EVENT_NAME)
+      {% end %}
+      Log.info { "常駐へ入った" }
+    end
+
     private def load_config : Nil
       errors = @config.load
 
       # UI の言語は起動時に一度だけ決める。
       # 設定を読めなかった場合は既定値の "auto" が使われ、OS の表示言語に従う。
       Runtime::I18n.locale = Runtime::I18n.resolve(@config.current.language)
+
+      # 知らせ済みの版を復元してから最初の確認を行う。
+      # 先に確認すると、前回知らせた版をもう一度知らせてしまう。
+      @update.notified_tag = @config.current.update.notified_version
 
       unless errors.empty?
         Log.error { "設定の検証エラー: #{errors.join(" / ")}" }
@@ -112,6 +229,9 @@ module KxSleepKeeper
     # 機能を足したら、その usecase への差し替えをここへ並べる。
     private def apply(root : ::Config::Root) : Nil
       Runtime::Logging.setup(@log_backend, root.log_level)
+      # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
+      # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
+      check_update unless @update.checked?(root.update.channel)
     end
 
     private def start_tray : Bool
@@ -125,6 +245,499 @@ module KxSleepKeeper
       # notifier をまだ登録していないため、ここで伝えられるのはログだけである。
       Log.error(exception: exception) { "トレイの初期化" }
       false
+    end
+
+    # 更新の確認。
+    #
+    # HTTP の応答待ちは別のファイバで行う。
+    # 主ループの中で待つと、その間はトレイの操作も SteamVR の終了の確認も止まる。
+    # ファイバは主ループの Fiber.yield で進むため、待っている間も常駐は動き続ける。
+    #
+    # 手動の確認は check_enabled を無視する。
+    # 自動の確認を切っている利用者でも、押したときは確かめたいはずである。
+    #
+    # 逆に、切っている間はチャンネルを変えても確かめ直さない。
+    # 「こちらから見に行かない」という指定であり、選択を変えたことは
+    # それ自体では確認の要求ではないためである。
+    private def check_update(manual : Bool = false) : Nil
+      return unless manual || @config.current.update.check_enabled
+
+      # 確認の最中に来た要求は捨てずに保留する。
+      # チャンネルを変えた直後がこれにあたり、捨てると新しいチャンネルは
+      # 次の 24 時間の周期まで未確認のままになる。
+      if @update_checking
+        @update_recheck = true
+        @update_recheck_manual ||= manual
+        return
+      end
+
+      @update_checking = true
+      channel = @config.current.update.channel
+      spawn do
+        begin
+          # 抑止前の結末を覚える。保留していた手動の要求へはこちらを返す。
+          # 自動のために UpToDate へ倒した結末を返すと、トレイメニューに新しい版が
+          # 出ているのにバルーンだけ「最新である」と言うことになる。
+          result = @update.check(VERSION, channel)
+
+          if channel == @config.current.update.channel
+            @update_last_channel = channel
+            @update_last_result = result
+            @update_last_notified =
+              notify_update(manual ? result : @update.suppress_notified(result), manual)
+          else
+            # 覚えてある結末は今のチャンネルのものではなくなった。
+            # 保留した要求へこれを返すわけにはいかない。
+            @update_last_channel = nil
+            # 確認の最中にチャンネルが変わっていた。この結果は今の設定のものではない。
+            # stable を選び直した利用者へプレリリースのバルーンを出すわけにはいかない。
+            #
+            # 捨てるだけでは足りない。check は checked_channel を旧チャンネルへ
+            # 書き換えており、今のチャンネルは未確認の扱いに変わっている。
+            # 予約しないと、次の 24 時間の周期まで戻らない。
+            @update_recheck = true
+            @update_recheck_manual ||= manual
+          end
+        rescue exception
+          @errors.handle("error.update_check", exception)
+        ensure
+          @update_checking = false
+          # 見つけた版はトレイの項目を変える。確認はファイバで進むため、
+          # ここで写し直さないと、次に何かが状態を触るまで「更新をダウンロード」が出ない。
+          update_tray_state
+          flush_pending_update_check
+        end
+      end
+    end
+
+    # 確認の最中に来ていた要求をここで片付ける。
+    private def flush_pending_update_check : Nil
+      return unless @update_recheck
+
+      @update_recheck = false
+      manual = @update_recheck_manual
+      @update_recheck_manual = false
+
+      # 走っていた確認が今のチャンネルのものだったかで判断する。
+      # Usecase#checked? では判断できない。あれは「これまでに確認できたか」であり、
+      # 今しがた走った確認とは別のことを言う。
+      # 失敗した確認は checked_channel を書き換えないため、チャンネルを変えて戻した後に
+      # 失敗が返ると、古い確認の checked? が真のまま残って取り直しを飛ばしてしまう。
+      unless @update_last_channel == @config.current.update.channel
+        check_update(manual: manual)
+        return
+      end
+
+      # 今のチャンネルの確認が終わっている。保留していたのは手動の要求だけなので、
+      # 同じ確認をもう一度投げずに、終わった結果をそのまま知らせる。
+      return unless manual
+
+      # 待っている間にバルーンが出ていれば、押した側への応答は済んでいる。
+      # 結末が Available かどうかでは判断できない。
+      # 既に知らせた版は自動の側で抑止され、バルーンが出ないまま Available で残る。
+      return if @update_last_notified
+
+      result = @update_last_result
+      return unless result
+
+      @update_last_notified = notify_update(result, manual: true)
+    end
+
+    # 自動の確認は、新しい版が出ていたときだけ知らせる。
+    # 手動で押したときは結末をそのまま返す。黙ると無反応と区別が付かないためである。
+    #
+    # バルーンを出せたかどうかを返す。
+    # 保留していた手動の要求へ応答が済んでいるかの判断に使う。
+    private def notify_update(result : Update::CheckResult, manual : Bool) : Bool
+      case result.outcome
+      in .available?
+        release = result.release
+        return false unless release
+        # 取得できるかどうかで案内を分ける。
+        # アセットが無いか digest が付いていないリリースでは取得の項目を出さないため、
+        # 「取得できる」と書くと、押す先の無い案内になる。
+        body = release.asset ? "notify.update_available.body" : "notify.update_available.body_release_page"
+        shown = @errors.notify(
+          Runtime::I18n.t("notify.update_available.title"),
+          Runtime::I18n.t(body, {"version" => release.tag}),
+        )
+        # 出せたときだけ覚える。
+        # 出ていない版を覚えると、利用者が一度も見ないまま以後の確認で抑止される。
+        # 自動と手動のどちらの経路でも、覚えるのはここだけである。
+        return false unless shown
+        @update.mark_notified(release)
+        remember_notified_update
+        true
+      in .up_to_date?
+        return false unless manual
+        @errors.notify(
+          Runtime::I18n.t("notify.update_none.title"),
+          Runtime::I18n.t("notify.update_none.body"),
+        )
+      in .unreachable?
+        return false unless manual
+        @errors.notify(
+          Runtime::I18n.t("notify.update_failed.title"),
+          Runtime::I18n.t("notify.update_failed.body"),
+        )
+      in .incomplete?
+        # 自動の確認は黙る。押されたときだけ、言い切れないことを返す。
+        return false unless manual
+        @errors.notify(
+          Runtime::I18n.t("notify.update_unsure.title"),
+          Runtime::I18n.t("notify.update_unsure.body"),
+        )
+      in .unknown?
+        # 手元ビルドでは比べる相手が無い。押しても何も言わない。
+        Log.info { "実行中の版を比べられないため確認しない: #{VERSION}" }
+        false
+      end
+    end
+
+    # 知らせた版を設定へ残す。
+    # 本体は SteamVR の自動起動で立ち上がるため、覚えておかないと
+    # VR を始めるたびに同じ更新のバルーンが出る。
+    #
+    # 書けなかった場合は覚えておき、後で書き直す。
+    # 知らせたことはメモリ上では記録済みであり、以後の確認は抑止される。
+    # ここで諦めると、利用者が設定を直しても書かれないまま次の起動を迎える。
+    private def remember_notified_update : Nil
+      tag = @update.notified_tag
+      if tag.empty?
+        @update_record_pending = false
+        return
+      end
+
+      # 設定を書く役目を渡した後は書かない。常駐している側と重なる。
+      #
+      # ただし保留には残す。知らせたことはメモリ上で記録済みであり、
+      # ここで落とすと、渡しに失敗して常駐を続けた場合に以後の確認が抑止され、
+      # ディスクへも残らないまま次の起動で同じ版をまた知らせることになる。
+      if @config_handed_over
+        @update_record_pending = true
+        return
+      end
+
+      # 見送った理由は record が記録する。
+      @update_record_pending = !@config.record(&.with_update_notified(tag))
+    end
+
+    # 引き渡しの結末。
+    #
+    # 真偽で返していたが、それでは 3 つの失敗が同じ「偽」に潰れる。
+    # 置き換えは済んでいるのに「取得し直す」と案内したり、
+    # 復旧の案内を出した直後に、無効化した操作を勧めたりすることになる。
+    enum HandOver
+      # 取得しておいたものが無く、何もしなかった。
+      None
+      # 置き換えて新しい実行ファイルへ渡した。呼び出し側は終わる。
+      Handed
+      # 置き換えは済んだが起動できなかった。次の起動から新しい版になる。
+      Replaced
+      # 置き換えに失敗した。取得しておいたものは捨ててある。取り直せる。
+      Failed
+      # 退避を戻せなかった。実行ファイルが正規のパスに無い。
+      Broken
+      # 書き切れていない記録があるため見送った。取得しておいたものは残っている。
+      Postponed
+      # 抑止を取り直せず、別のプロセスが常駐に入った。このプロセスは終わる。
+      Superseded
+
+      # このプロセスが常駐へ進まず終わるべきか。
+      def finished? : Bool
+        handed? || superseded?
+      end
+    end
+
+    # 取得しておいた更新を置き換えて、新しい実行ファイルへ渡す。
+    #
+    # 結末を返す。呼び出し側は自分の終わり方と、利用者への伝え方を決める。
+    # 起動時は常駐に入らずそのまま終わり、常駐中は主ループを抜ける。
+    #
+    # ミューテックスは置き換えが済んでから手放す。
+    # 握ったまま起動すると、新しい側が「既に起動している」と判断して終わってしまう。
+    # 一方、置き換えの前に手放すと、置き換えに失敗したときに抑止だけが解けた状態が残る。
+    private def hand_over_to_staged : HandOver
+      staged = @installer.staged(@config.current.update.channel)
+      return HandOver::None unless staged
+
+      # 保留している記録は、置き換えより前に書き切る。
+      #
+      # 渡した後は、子が起動の途中で SteamVR の同期から設定を書き始める。
+      # こちらの終了処理にも flush_records があり、そちらと重なると、
+      # 同じ config.json.tmp を 2 つのプロセスが使うことになる。
+      # 書きかけが混ざったものがそのまま設定として置かれる。
+      retry_records
+
+      # 書き切れなかった記録を抱えたまま渡さない。
+      #
+      # 渡した後はこちらが書かないため、その記録は失われる。
+      # 登録解除の記録であれば、子はディスクの古い「登録済み」を読んで自動起動を戻す。
+      #
+      # 判定は置き換えより前に行う。後に置くと、実行ファイルは入れ替わり
+      # 取得しておいたものも消えた後で「適用しなかった」と伝えることになる。
+      if records_pending?
+        Log.error { "保留している記録を書き切れないため置き換えを見送る" }
+        return HandOver::Postponed
+      end
+
+      return HandOver::Failed unless @installer.apply(staged)
+
+      # ここから先は設定を書かない。
+      #
+      # 待ちの間も、このプロセスのファイバは進む。起動時の更新の確認がこれにあたり、
+      # 新しい版を見つけて知らせると、知らせた版の記録を設定へ書きに行く。
+      # 子はその頃には起動して SteamVR の同期から設定を書き始めており、
+      # 同じ config.json.tmp を 2 つのプロセスが使うことになる。
+      @config_handed_over = true
+
+      release_single_instance
+      launch = launch_replacement
+      if launch.ready?
+        Log.info { "置き換えた実行ファイルへ渡した: #{staged.tag}" }
+        return HandOver::Handed
+      end
+
+      # 渡し切れなかった。置き換えそのものは済んでいるので、
+      # 次に起動されるのは新しい実行ファイルである。壊れた状態は残らない。
+      # 抑止だけが解けたまま常駐を続けるわけにはいかないので取り直す。
+      #
+      # 取り直せるかどうかで、子がどうなったかも決まる。
+      # 子は起動して最初に抑止を取るため、生きているなら取り直せない。
+      # 期限までに知らせてこなかった子については、ここが唯一の判断材料になる。
+      #
+      # 取り直せなければ、手放した隙に別のプロセスが常駐へ入っている。
+      # そのまま続けると、同じ操作を 2 つのプロセスが SteamVR へ行うことになる。
+      # 抑止そのものが避けようとしている状態であり、こちらが引く。
+      unless reacquire_single_instance
+        # 常駐は別のプロセスのものになった。設定を書く役目もそちらへ渡ったままにする。
+        if launch.unconfirmed?
+          Log.error { "置き換えた実行ファイルは生きているが、常駐へ入ったと知らせてこない。こちらは終わる" }
+        else
+          Log.error { "抑止を取り直せなかった。別のプロセスが常駐しているため、こちらは終わる" }
+        end
+        return HandOver::Superseded
+      end
+
+      # 常駐を続ける。子は抑止を握っていないので、設定を書く役目も戻る。
+      @config_handed_over = false
+      Log.error { "置き換えた実行ファイルへ渡せなかった。次の起動から新しい版になる" }
+      HandOver::Replaced
+    rescue exception : Update::Installer::RollbackFailed
+      # 正規のパスに実行ファイルが無い。取得しておいたものは捨てない。
+      # 捨てると復旧の材料が .old だけになり、そちらも戻せなかったからここへ来ている。
+      # 常駐はメモリ上で続くが、次の起動には実行ファイルが要る。利用者へ伝える。
+      Log.error(exception: exception) { "置き換えに失敗し、退避した実行ファイルも戻せなかった" }
+      @update_broken = true
+      notify_update_broken
+      HandOver::Broken
+    rescue exception
+      # 置き換えに失敗しても常駐は続ける。
+      # 退避したものは Installer が戻しており、実行ファイルは元のままである。
+      # 取得しておいたものは捨てる。同じものでまた失敗するだけである。
+      Log.error(exception: exception) { "取得しておいた更新を適用できなかった" }
+      @installer.discard
+      HandOver::Failed
+    end
+
+    # 実行ファイルが正規のパスに無いことを利用者へ伝える。
+    #
+    # 起動時に起きた場合、この時点ではトレイも言語の設定もまだ無い。
+    # 印だけ立てておき、設定を読んだ後に呼び直す。
+    # 手で戻してもらう案内であり、選んだ言語で出す必要がある。
+    private def notify_update_broken : Nil
+      return unless @update_broken
+      return if @update_broken_notified
+      return unless @errors.notify(
+                      Runtime::I18n.t("notify.update_broken.title"),
+                      Runtime::I18n.t("notify.update_broken.body"),
+                    )
+
+      @update_broken_notified = true
+    end
+
+    # 利用者の操作で、その場で置き換えて入れ替わる。
+    #
+    # 押した人へは結末に合うものだけを返す。
+    # 置き換えが済んでいるのに取り直しを勧めたり、
+    # 無効にした操作を勧めたりすると、その場で確かめようがない。
+    private def apply_update_now : Nil
+      if @update_broken
+        Log.info { "実行ファイルが正規のパスに無いため適用しない" }
+        notify_update_broken
+        return
+      end
+
+      case hand_over_to_staged
+      in .handed?, .superseded?
+        @stopping = true
+      in .replaced?
+        # 置き換えは済んでいる。起動し直せなかっただけであり、取り直す必要は無い。
+        @errors.notify(
+          Runtime::I18n.t("notify.update_relaunch_failed.title"),
+          Runtime::I18n.t("notify.update_relaunch_failed.body"),
+        )
+      in .failed?
+        @errors.notify(
+          Runtime::I18n.t("notify.update_apply_failed.title"),
+          Runtime::I18n.t("notify.update_apply_failed.body"),
+        )
+      in .broken?
+        # 復旧の案内は hand_over_to_staged が出している。重ねない。
+      in .postponed?
+        @errors.notify(
+          Runtime::I18n.t("notify.update_postponed.title"),
+          Runtime::I18n.t("notify.update_postponed.body"),
+        )
+      in .none?
+        Log.info { "取得しておいた更新が無いため適用しない" }
+      end
+
+      @update_staged_tag = @installer.staged(@config.current.update.channel).try(&.tag)
+      update_tray_state
+    end
+
+    # 置き換えた実行ファイルの起動がどこまで進んだか。
+    enum Launch
+      # 常駐へ入ったと知らせてきた。
+      Ready
+      # 起動できなかったか、常駐へ入る前に終わった。
+      Gone
+      # 生きてはいるが、期限までに知らせてこなかった。
+      Unconfirmed
+    end
+
+    # 置き換えた実行ファイルを起動し、常駐へ入ったと知らせてくるまで待つ。
+    #
+    # 起動できたかだけでは判断しない。常駐へ入るのはその先であり、
+    # 生きたまま止まっているプロセスと正常に立ち上がったプロセスを区別できない。
+    #
+    # 待ち方は 2 つを並べて見る。
+    #
+    # - 知らせが来た → 常駐へ入った。通常はここへ 1 秒かからずに着く
+    # - プロセスが終わった → トレイを作れないなどで引き返した。呼び出し側が常駐を取り直す
+    #
+    # どちらも来なければ期限で切る。そこから先の判断は呼び出し側がミューテックスで行う。
+    #
+    # 待つあいだ、こちらのトレイはメッセージを処理しない。
+    # 通常は 1 秒かからずに終わり、延びるのは何かがおかしいときである。
+    # そのときこのプロセスは終わるか常駐を取り直すかのどちらかへ進むため、待たせる先が無い。
+    # 他のファイバは sleep のあいだに進む。
+    private def launch_replacement : Launch
+      # 待ち受けは起動より前に用意する。
+      # 後に作ると、その間に来た知らせを取り落として期限まで待つことになる。
+      #
+      # 用意できなくても起動そのものは進める。知らせを受け取れないだけであり、
+      # 期限まで待った後の判断はミューテックスが行う。ここで諦めると置き換えが進まない。
+      event = Runtime::Win32.create_ready_event(READY_EVENT_NAME)
+      Log.error { "常駐へ入った知らせを受け取れない。期限まで待つことになる" } unless event
+
+      begin
+        process = Process.new(Runtime::Paths.executable_path, [] of String)
+      rescue exception
+        Log.error(exception: exception) { "置き換えた実行ファイルを起動できなかった" }
+        return Launch::Gone
+      end
+
+      deadline = Time.instant + READY_TIMEOUT
+      loop do
+        return Launch::Ready if event && Runtime::Win32.event_signaled?(event)
+
+        if process.terminated?
+          Log.error { "置き換えた実行ファイルが常駐へ入る前に終わった" }
+          return Launch::Gone
+        end
+
+        break if Time.instant >= deadline
+        sleep READY_POLL
+      end
+
+      Log.error do
+        "置き換えた実行ファイルが #{READY_TIMEOUT.total_seconds.to_i} 秒たっても常駐へ入ったと知らせてこない"
+      end
+      Launch::Unconfirmed
+    ensure
+      Runtime::Win32.close_event(event) if event
+    end
+
+    # 見つけている版のアセットを取得して、次の起動に備える。
+    #
+    # 取得は利用者が押したときだけ行う。数 MB を黙って運ばない。
+    # 待ちは別のファイバで行う。主ループの中で待つとトレイの操作も SteamVR の終了の確認も止まる。
+    private def download_update : Nil
+      return if @update_downloading
+
+      channel = @config.current.update.channel
+      release = @update.available(channel)
+      unless release
+        Log.info { "取得の対象になる版が見つかっていない" }
+        return
+      end
+
+      unless release.asset
+        @errors.notify(
+          Runtime::I18n.t("notify.update_no_asset.title"),
+          Runtime::I18n.t("notify.update_no_asset.body"),
+        )
+        return
+      end
+
+      @update_downloading = true
+      update_tray_state
+      @errors.notify(
+        Runtime::I18n.t("notify.update_downloading.title"),
+        Runtime::I18n.t("notify.update_downloading.body", {"version" => release.tag}),
+      )
+
+      spawn do
+        begin
+          if @installer.download(release)
+            # 取得の最中にチャンネルが変わっていないかを見る。
+            #
+            # 変わっていれば、取ってきたのは今の設定に無い版である。
+            # 置き換えは次の起動で走るため、そのまま残すと、stable を選び直した後に
+            # プレリリースが入る。実行中より新しいかどうかでは、これを止められない。
+            if channel == @config.current.update.channel
+              @update_staged_tag = release.tag
+              @errors.notify(
+                Runtime::I18n.t("notify.update_downloaded.title"),
+                Runtime::I18n.t("notify.update_downloaded.body", {"version" => release.tag}),
+              )
+            else
+              Log.info do
+                "取得の最中にチャンネルが変わったため取得したものを捨てる: " \
+                "#{release.tag}（#{channel} → #{@config.current.update.channel}）"
+              end
+              @installer.discard
+              @update_staged_tag = nil
+            end
+          end
+        rescue exception
+          # 取ってきたものは Installer が捨てている。押し直せば取り直せる。
+          Log.error(exception: exception) { Runtime::I18n.log_text("error.update_download") }
+          @errors.notify(
+            Runtime::I18n.t("notify.update_download_failed.title"),
+            Runtime::I18n.t("notify.update_download_failed.body"),
+          )
+        ensure
+          @update_downloading = false
+          update_tray_state
+        end
+      end
+    end
+
+    # トレイに出す、更新の進み具合。
+    private def update_progress : Runtime::Tray::UpdateState
+      # 実行ファイルが無い間は何も出さない。
+      # 取得済みは残っているが、もう一度適用させると apply の先頭で
+      # 退避しておいた .old を消すことになり、復旧の材料を両方とも失う。
+      return Runtime::Tray::UpdateState::None if @update_broken
+      return Runtime::Tray::UpdateState::Downloading if @update_downloading
+      return Runtime::Tray::UpdateState::Staged if @update_staged_tag
+      release = @update.available(@config.current.update.channel)
+      return Runtime::Tray::UpdateState::Available if release && release.asset
+
+      Runtime::Tray::UpdateState::None
     end
 
     # SteamVR が起動していない状態で手動起動された場合も常駐を続け、scheduler が再試行する。
@@ -192,6 +805,15 @@ module KxSleepKeeper
     # 自動起動の決着（auto_launch_configured）は、この経路ではつねに真である。
     # 登録も解除も同期も、SteamVR 側の操作が済んだ後にだけここへ来る。
     private def record_steamvr(registered : Bool, exe_path : String) : Nil
+      # 設定を書く役目を渡した後は書かない。常駐している側と重なる。
+      #
+      # ただし保留には残す。渡しに失敗して常駐を続けた場合、
+      # ここで落とすと決着がディスクへ残らないまま次の起動を迎える。
+      if @config_handed_over
+        @steamvr_record_pending = {registered, exe_path}
+        return
+      end
+
       if @config.record(&.with_steamvr(registered, exe_path))
         @steamvr_record_pending = nil
         return
@@ -211,6 +833,13 @@ module KxSleepKeeper
       if pending = @steamvr_record_pending
         record_steamvr(pending[0], pending[1])
       end
+
+      remember_notified_update if @update_record_pending
+    end
+
+    # 書き切れていない記録があるか。
+    private def records_pending? : Bool
+      !@steamvr_record_pending.nil? || @update_record_pending
     end
 
     private def handle(command : Runtime::Tray::Command) : Nil
@@ -225,6 +854,14 @@ module KxSleepKeeper
         unregister_steamvr
       in .open_log_directory?
         open_with_shell(Runtime::Paths.log_directory)
+      in .check_update?
+        check_update(manual: true)
+      in .download_update?
+        download_update
+      in .apply_update?
+        apply_update_now
+      in .open_release_page?
+        open_release_page
       in .quit?
         @stopping = true
       end
@@ -244,6 +881,18 @@ module KxSleepKeeper
       end
     end
 
+    # 見つけている版のリリースページを開く。
+    private def open_release_page : Nil
+      url = @update.available(@config.current.update.channel).try(&.url)
+      return unless url
+
+      unless url.starts_with?(RELEASE_PAGE_PREFIX)
+        Log.error { "リリースページとして開けない URL のため開かない: #{url}" }
+        return
+      end
+      open_with_shell(url)
+    end
+
     private def open_with_shell(target : String) : Nil
       {% if flag?(:windows) %}
         Runtime::Win32.open_with_shell(target)
@@ -255,6 +904,8 @@ module KxSleepKeeper
     private def update_tray_state : Nil
       @tray.steamvr_available = @openvr.opened?
       @tray.steamvr_registered = @steamvr.registered?
+      @tray.update_state = update_progress
+      @tray.release_page_available = !@update.available(@config.current.update.channel).nil?
     end
 
     # 常駐の主ループ。
@@ -284,6 +935,7 @@ module KxSleepKeeper
     private def background_step : Nil
       retry_steamvr if steamvr_retry_needed?
       retry_records if @scheduler.retry_record?
+      check_update if @scheduler.check_update?
       @scheduler.step
       # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
       # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。
@@ -316,10 +968,14 @@ module KxSleepKeeper
     #
     # 周期の書き直しは 60 秒ごとであり、その間に終了されると記録はメモリごと消える。
     # 登録を解除した記録であれば、次の起動でディスク側の古い「登録済み」を読んだ
-    # 同期が自動起動を有効に戻す。
+    # 同期が自動起動を有効に戻す。更新の通知であれば同じ版のバルーンがまた出る。
     #
     # 例外は握る。終了の途中であり、ここで抜けると残りの後始末が走らない。
     private def flush_records : Nil
+      # 設定を書く役目を渡した後は書かない。
+      # 渡す前に書き切ってあり、ここで書くと常駐している側と重なる。
+      return if @config_handed_over
+
       retry_records
     rescue exception
       Log.error(exception: exception) { "終了時の記録の書き戻しに失敗した" }
