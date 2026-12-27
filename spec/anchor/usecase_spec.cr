@@ -257,6 +257,52 @@ describe Anchor::Usecase do
       events.map(&.outcome).should eq [Anchor::Outcome::Anchored, Anchor::Outcome::Released]
     end
 
+    it "抜けたときの解除が届かなければ、届くまで試し直す" do
+      usecase, driver, _, events = build
+      asleep = true
+      usecase.sleeping = -> { asleep }
+      start = Time.instant
+
+      usecase.step(start)
+      usecase.anchored?.should be_true
+
+      # ドライバは固定したまま、通信だけが通らない。
+      driver.present = false
+      asleep = false
+      usecase.step(start + 2.seconds)
+      driver.state.anchored?.should be_true
+
+      # 間隔が空くまでは試し直さない。
+      driver.present = true
+      before = driver.commands.count(Anchor::Protocol::COMMAND_RELEASE)
+      usecase.step(start + 3.seconds)
+      driver.commands.count(Anchor::Protocol::COMMAND_RELEASE).should eq before
+      driver.state.anchored?.should be_true
+
+      usecase.step(start + 8.seconds)
+      driver.state.anchored?.should be_false
+      usecase.anchored?.should be_false
+      events.last.outcome.should eq Anchor::Outcome::Released
+      events.last.reason.should eq Anchor::Reason::Sleep
+    end
+
+    it "抜けた後に手で固定したら、解除の試し直しをやめる" do
+      usecase, driver, _, _ = build
+      asleep = true
+      usecase.sleeping = -> { asleep }
+      start = Time.instant
+      usecase.step(start)
+
+      driver.present = false
+      asleep = false
+      usecase.step(start + 2.seconds)
+
+      driver.present = true
+      usecase.anchor.should eq Anchor::Outcome::Anchored
+      usecase.step(start + 10.seconds)
+      driver.state.anchored?.should be_true
+    end
+
     it "固定できなければ間隔を空けて試し直し、失敗は 1 回だけ知らせる" do
       usecase, driver, directory, events = build
       hips = directory.devices

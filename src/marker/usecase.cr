@@ -24,8 +24,14 @@ module Marker
     # 2 点の水平距離がこれより短いと、向きを決めない。
     MIN_DISTANCE = 0.2
 
+    # 出している間に、置き場所を取り直す間隔。
+    FOLLOW_INTERVAL = 100.milliseconds
+
     def initialize(@repository : Repository)
       @until = nil.as(Time::Instant?)
+      @hips = [] of Int32
+      @feet = [] of Int32
+      @next_follow = nil.as(Time::Instant?)
     end
 
     def visible? : Bool
@@ -45,6 +51,9 @@ module Marker
 
       @repository.fade(1.0)
       @until = now + duration
+      @hips = hips
+      @feet = feet
+      @next_follow = now + FOLLOW_INTERVAL
       true
     end
 
@@ -62,9 +71,29 @@ module Marker
       remaining = limit - now
       if remaining <= Time::Span.zero
         hide
-      elsif remaining < FADE
+        return
+      end
+
+      follow(now)
+      if remaining < FADE
         @repository.fade(remaining / FADE)
       end
+    end
+
+    # 出している間、体の今の位置へ置き直す。
+    #
+    # 出した時点で読める姿勢は、固定の指示より前に SteamVR へ届いたものである。
+    # 補正が掛かった状態で基準を取り直した場合、その姿勢はまだ前の基準で回っており、
+    # 矢印が新しい基準と違う向きを指す。次の姿勢が届けば正しくなるので、追って置き直す。
+    private def follow(now : Time::Instant) : Nil
+      next_follow = @next_follow
+      return if next_follow && now < next_follow
+      @next_follow = now + FOLLOW_INTERVAL
+
+      placement = Usecase.place(@repository.body(@hips, @feet))
+      # 向きを決められない間は、前の置き場所のままにする。
+      return unless placement
+      @repository.show(Image.arrow, Image::WIDTH, Image::HEIGHT, placement)
     end
 
     # 体の位置から、板の置き方を決める。向きを決められなければ nil を返す。

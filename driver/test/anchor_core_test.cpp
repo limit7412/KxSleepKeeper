@@ -248,6 +248,38 @@ void test_release_fades_out() {
   CHECK(core.role(kHips) == Role::None);
 }
 
+// 解除の途中で、足が跳ばないこと。
+//
+// 胴と脚が逆の向きへ大きくずれていると、2 段目の差が ±π の近くに来る。
+// 解除の重みが 2 段目の回る向きを変えてしまうと、重みがわずかに動いただけで足が反対側へ跳ぶ。
+void test_release_is_continuous() {
+  AnchorCore core;
+  observe(core, lying(0.0), 0.0);
+  core.heartbeat(0.0);
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0) == AnchorError::None);
+
+  const double degree = kPi / 180.0;
+  const Body twisted = lying(100.0 * degree, -200.0 * degree);
+  core.release(1.0);
+
+  Vec3 previous;
+  bool have_previous = false;
+  const int steps = 200;
+  for (int i = 0; i < steps; ++i) {
+    const double now = 1.0 + kReleaseSeconds * i / steps;
+    observe(core, twisted, now);
+    const Vec3 foot = corrected(core, kLeftFoot, twisted.left, now);
+    if (have_previous) {
+      const double dx = foot.x - previous.x;
+      const double dz = foot.z - previous.z;
+      // 足は頭から 1.7 m ほどの所にある。1 刻みで動くのは、回転の 1/200 に見合う量までである。
+      CHECK(std::sqrt(dx * dx + dz * dz) < 0.1);
+    }
+    previous = foot;
+    have_previous = true;
+  }
+}
+
 void test_watchdog_releases() {
   AnchorCore core;
   observe(core, lying(0.0), 0.0);
@@ -360,6 +392,7 @@ int main() {
   test_standing_is_not_corrected();
   test_stale_head_stops_correction();
   test_release_fades_out();
+  test_release_is_continuous();
   test_watchdog_releases();
   test_freeze();
   test_protocol();

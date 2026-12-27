@@ -129,6 +129,31 @@ describe Marker::Usecase do
     marker.visible?.should be_false
   end
 
+  it "出している間は、体の今の位置へ置き直す" do
+    repository = FakeMarker.new(lying)
+    marker = Marker::Usecase.new(repository)
+    start = Time.instant
+    marker.show([5], [6, 7], 5.seconds, start).should be_true
+    first = repository.shown.last
+
+    # 間隔が空くまでは置き直さない。
+    marker.step(start + 50.milliseconds)
+    repository.shown.size.should eq 1
+
+    body = repository.body
+    feet = body.feet.not_nil!
+    hips = body.hips.not_nil!
+    repository.body = Marker::Body.new(body.head, hips, Marker::Point.new(hips.x + 0.9, feet.y, hips.z))
+    marker.step(start + 150.milliseconds)
+    repository.shown.size.should eq 2
+    repository.shown.last.should_not eq first
+
+    # 向きを決められない間は、前の置き場所のままにする。
+    repository.body = Marker::Body.new(nil, nil, nil)
+    marker.step(start + 300.milliseconds)
+    repository.shown.size.should eq 2
+  end
+
   it "秒数が 0 なら出さない" do
     repository = FakeMarker.new(lying)
     marker = Marker::Usecase.new(repository)

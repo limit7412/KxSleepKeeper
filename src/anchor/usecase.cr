@@ -46,6 +46,9 @@ module Anchor
       # 睡眠モードによる固定を、まだ果たせていないか。
       @sleep_pending = false
       @next_sleep_retry = nil.as(Time::Instant?)
+      # 睡眠モードを抜けたことによる解除を、まだ果たせていないか。
+      @wake_pending = false
+      @next_wake_retry = nil.as(Time::Instant?)
       # 睡眠モードによる固定の失敗を知らせ済みか。試し直すたびに知らせないために持つ。
       @sleep_failure_reported = false
       # 直近に記録した、姿勢がドライバを通っていない機器。変わったときだけ書くために持つ。
@@ -64,7 +67,10 @@ module Anchor
     # 今の向きを基準にして固定する。固定している間に呼ぶと、基準を取り直す。
     def anchor(reason : Reason = Reason::Manual) : Outcome
       # 利用者が自分で操作したら、睡眠モードによる固定の試し直しはやめる。
-      @sleep_pending = false if reason.manual?
+      if reason.manual?
+        @sleep_pending = false
+        @wake_pending = false
+      end
       outcome, targets = try_anchor
       @targets = targets if outcome.anchored?
       report(outcome, reason, targets)
@@ -72,7 +78,10 @@ module Anchor
     end
 
     def release(reason : Reason = Reason::Manual) : Outcome
-      @sleep_pending = false if reason.manual?
+      if reason.manual?
+        @sleep_pending = false
+        @wake_pending = false
+      end
       outcome = try_release
       report(outcome, reason, @targets)
       outcome
@@ -254,6 +263,7 @@ module Anchor
       unless @settings.enabled && @settings.follow_sleep
         @was_sleeping = nil
         @sleep_pending = false
+        @wake_pending = false
         return
       end
 
@@ -264,14 +274,20 @@ module Anchor
         if asleep
           # 起動した時点で既に睡眠モードだった場合も、入ったものとして扱う。
           @sleep_pending = true
+          @wake_pending = false
           @sleep_failure_reported = false
           @next_sleep_retry = nil
         else
           @sleep_pending = false
           # 起動した時点で睡眠モードでなかっただけなら、解くものは無い。
-          release(Reason::Sleep) if was && @anchored
+          # 固定しているかは、ここでは見ない。直前の通信が失敗していると、
+          # ドライバは固定したままなのに、こちらは固定していないと思っている。
+          @wake_pending = !was.nil? && was
+          @next_wake_retry = nil
         end
       end
+
+      finish_wake(now)
 
       return unless @sleep_pending
       next_retry = @next_sleep_retry
@@ -293,6 +309,41 @@ module Anchor
         # 失敗は最初の 1 回だけ知らせる。試し直すたびに振動やバルーンを出すと、眠りを妨げる。
         report(outcome, Reason::Sleep, targets) unless @sleep_failure_reported
         @sleep_failure_reported = true
+      end
+    end
+
+    # 睡眠モードを抜けたことによる解除を果たす。
+    #
+    # 解除の要求が通信の失敗で届かなかった場合に、1 回で諦めると固定が残る。
+    # こちらは状態を尋ね続けるので、ドライバは指示が途絶えたとも見なさず、自分からは外さない。
+    # このため、ドライバの状態を確かめられるまで試し直す。
+    private def finish_wake(now : Time::Instant) : Nil
+      return unless @wake_pending
+      next_retry = @next_wake_retry
+      return if next_retry && now < next_retry
+
+      # SteamVR が動いていなければ、ドライバも固定も無い。
+      unless @directory.available?
+        @wake_pending = false
+        return
+      end
+
+      # 固定しているかを、ドライバに尋ねて確かめる。
+      unless call(Protocol.status_request)
+        @next_wake_retry = now + SLEEP_RETRY_INTERVAL
+        return
+      end
+      unless @anchored
+        @wake_pending = false
+        return
+      end
+
+      outcome = try_release
+      if outcome.released?
+        @wake_pending = false
+        report(outcome, Reason::Sleep, @targets)
+      else
+        @next_wake_retry = now + SLEEP_RETRY_INTERVAL
       end
     end
 

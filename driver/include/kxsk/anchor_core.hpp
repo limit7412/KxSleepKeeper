@@ -371,19 +371,23 @@ class AnchorCore {
     pivot1_ = head_position;
     stage1_.current = heading(head_position, hips);
     stage1_.weight = distance_weight(horizontal_distance(head_position, hips));
-    stage1_.correction = wrap_angle(stage1_.reference - stage1_.current) * stage1_.weight * gain;
+    // 解除の重み gain は、2 段とも角度を決めた後で掛ける。
+    // gain を掛けた 1 段目から 2 段目を求めると、解除の途中で 2 段目の差が ±π の境目をまたぎ、
+    // 回る向きが反転して足が跳ぶ。
+    const double full1 = wrap_angle(stage1_.reference - stage1_.current) * stage1_.weight;
+    stage1_.correction = full1 * gain;
 
     // 2 段目。腰から見た足の向きを、固定した時点の向きへ戻す。
     //
     // 1 段目は腰と足を同じ角度だけ回すので、補正後の腰から見た足の向きは、
     // 補正前の向きに 1 段目の角度を足したものになる。
+    // 回す軸は、実際に掛かる（gain を掛けた後の）1 段目で動いた腰に置く。
     Vec3 feet;
     if (!has_reference2_ || !centroid(roles_, Role::Foot, now, &feet)) return;
     pivot2_ = head_position + rotate(yaw_quat(stage1_.correction), hips - head_position);
     stage2_.current = heading(hips, feet);
     stage2_.weight = distance_weight(horizontal_distance(hips, feet));
-    stage2_.correction =
-        wrap_angle(stage2_.reference - (stage2_.current + stage1_.correction)) * stage2_.weight * gain;
+    stage2_.correction = wrap_angle(stage2_.reference - (stage2_.current + full1)) * stage2_.weight * gain;
   }
 
   Observation observations_[kMaxDevices] = {};
