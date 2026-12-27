@@ -43,6 +43,17 @@ module Config
     end
   end
 
+  # SteamVR のダッシュボードのタブの設定。
+  class DashboardSection
+    include JSON::Serializable
+
+    # タブを出すか。タブには状態と直近の記録、高さの手動の操作を出す。
+    property enabled : Bool = true
+
+    def initialize
+    end
+  end
+
   # 高さの保護の設定。
   #
   # 数値の既定値は、実機の記録で確かめたものではない。
@@ -107,6 +118,7 @@ module Config
     property update : UpdateSection = UpdateSection.new
     property height : HeightSection = HeightSection.new
     property sleep : SleepSection = SleepSection.new
+    property dashboard : DashboardSection = DashboardSection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"

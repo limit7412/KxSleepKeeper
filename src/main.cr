@@ -3,6 +3,8 @@ require "log"
 require "./config/models"
 require "./config/repository"
 require "./config/usecase"
+require "./dashboard/presenter"
+require "./dashboard/usecase"
 require "./error/usecase"
 require "./height/openvr_repository"
 require "./height/usecase"
@@ -126,6 +128,16 @@ module KxSleepKeeper
       @height.sleeping = -> { !@oyasumivr.enabled? || @oyasumivr.state.asleep? }
       # 直近に見た連携の状態。変わったときだけログへ書くために持つ。
       @oyasumivr_status = OyasumiVR::Status::Disabled
+      # SteamVR のダッシュボードのタブ。設定で無効にしている間と、例外で止めた後は nil である。
+      @dashboard = nil.as(Dashboard::Usecase?)
+      # タブの描画先。作るのは 1 回だけで、以後は使い回す。
+      @dashboard_canvas = nil.as(Dashboard::Canvas?)
+      # タブで押された操作。画面の 1 拍を抜けてから行うために溜める。
+      @dashboard_actions = [] of String
+      # 高さの手動の操作の直近の結末。タブのボタンの下へ出す。
+      @height_notice = ""
+      # 例外でタブを止めたか。止めた後は、設定を読み直しても作り直さない。
+      @dashboard_failed = false
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -243,6 +255,7 @@ module KxSleepKeeper
       Runtime::Logging.setup(@log_backend, root.log_level)
       @height.settings = height_settings(root.height)
       @oyasumivr.configure(root.sleep.oyasumivr.enabled, root.sleep.oyasumivr.poll_interval_s.seconds)
+      sync_dashboard(root)
       # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
       # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
       check_update unless @update.checked?(root.update.channel)
@@ -947,7 +960,89 @@ module KxSleepKeeper
         in .write_failed?
           {"notify.height_write_failed.title", "notify.height_write_failed.body"}
         end
-      @errors.notify(Runtime::I18n.t(title), Runtime::I18n.t(body, value))
+      title_text = Runtime::I18n.t(title)
+      body_text = Runtime::I18n.t(body, value)
+      # HMD を被っている間はバルーンが見えないので、ダッシュボードのタブにも同じ結末を出す。
+      @height_notice = "#{Time.local.to_s("%H:%M")} #{title_text}: #{body_text}"
+      @errors.notify(title_text, body_text)
+    end
+
+    # ダッシュボードのタブを、設定の有効と無効に合わせる。
+    private def sync_dashboard(root : ::Config::Root) : Nil
+      if root.dashboard.enabled
+        @dashboard ||= build_dashboard unless @dashboard_failed
+      else
+        @dashboard.try(&.stop)
+        @dashboard = nil
+      end
+    end
+
+    # SteamVR のダッシュボードのタブを組み立てる。
+    #
+    # OpenVR の接続は、ほかの機能と同じものを借りる。初期化は 1 プロセスに 1 回だけである。
+    # Windows 以外では描画先が無いので、タブは作らない。
+    private def build_dashboard : Dashboard::Usecase?
+      {% if flag?(:windows) %}
+        translate = ->(key : String, vars : Hash(String, String)) { Runtime::I18n.t(key, vars) }
+        presenter = Dashboard::Presenter.new(translate)
+        font = Runtime::I18n.t("dashboard.font_family_windows")
+        Dashboard::Usecase.new(
+          Dashboard::SharedOpenVROverlay.new(
+            -> { @openvr.opened? },
+            -> { @openvr.session },
+            ->(version : String) { @openvr.interface(version) },
+            Dashboard::D3D11Texture.new,
+          ),
+          Dashboard::View.new(->(key : String) { Runtime::I18n.t(key) }),
+          Runtime::I18n.t("dashboard.tab_name"),
+          -> do
+            canvas = @dashboard_canvas ||= begin
+              created = Dashboard::GdiplusCanvas.create(
+                Dashboard::View::WIDTH, Dashboard::View::HEIGHT, Dashboard::View::PIXEL_SCALE)
+              created.try(&.font_family=(font))
+              created.as(Dashboard::Canvas?)
+            end
+            canvas
+          end,
+          -> { presenter.snapshot(dashboard_state) },
+          -> { Dashboard::GdiplusCanvas.create(Dashboard::Icon::SIZE, Dashboard::Icon::SIZE).as(Dashboard::Canvas?) },
+          # 押された操作は溜めておき、画面の 1 拍を抜けてから行う（step_dashboard）。
+          ->(action : String) { @dashboard_actions << action; nil },
+          icon_inverted: Dashboard::Icon.inverted?(VERSION),
+        )
+      {% else %}
+        nil
+      {% end %}
+    end
+
+    private def dashboard_state : Dashboard::State
+      Dashboard::State.new(
+        phase: @height.phase,
+        mode: @height.settings.mode,
+        lost_count: @height.lost_count,
+        remembered_height: @height.remembered_height,
+        oyasumivr: @oyasumivr.status,
+        notice: @height_notice,
+        history: @height.history,
+      )
+    end
+
+    # ダッシュボードのタブを 1 拍進め、押された操作を行う。
+    #
+    # 例外が出たらタブを止める。タブは見るためのもので、無くても高さの保護は働く。
+    private def step_dashboard : Nil
+      @dashboard.try(&.tick)
+      until @dashboard_actions.empty?
+        case @dashboard_actions.shift
+        when Dashboard::Presenter::ACTION_REMEMBER then handle(Runtime::Tray::Command::RememberHeight)
+        when Dashboard::Presenter::ACTION_RESTORE  then handle(Runtime::Tray::Command::RestoreHeight)
+        end
+      end
+    rescue exception
+      Log.error(exception: exception) { "ダッシュボードの処理で例外が出たため、タブを止める" }
+      @dashboard.try(&.stop) rescue nil
+      @dashboard = nil
+      @dashboard_failed = true
     end
 
     # 見つけている版のリリースページを開く。
@@ -1009,6 +1104,7 @@ module KxSleepKeeper
       @oyasumivr.tick
       log_oyasumivr_status
       @errors.guard("error.height_poll") { @height.step } if @scheduler.poll_height?
+      step_dashboard
       # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
       # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。
       @tray.close_menu if @scheduler.quit_requested?
@@ -1058,6 +1154,8 @@ module KxSleepKeeper
       Log.info { "KxSleepKeeper を終了する" }
       flush_records
       @tray.stop rescue nil
+      # タブは OpenVR の接続を借りているので、接続を閉じる前に片付ける。
+      @dashboard.try(&.stop) rescue nil
       @openvr.close rescue nil
     end
   end

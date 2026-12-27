@@ -222,6 +222,12 @@ describe Config::Usecase do
       Config::Root.default.sleep.oyasumivr.enabled.should be_false
     end
 
+    it "ダッシュボードのタブは既定で出す。古い設定ファイルに項目が無くても同じである" do
+      Config::Root.default.dashboard.enabled.should be_true
+      Config::Root.from_json("{}").dashboard.enabled.should be_true
+      Config::Root.from_json(%({"dashboard": {"enabled": false}})).dashboard.enabled.should be_false
+    end
+
     it "範囲の外の sleep.oyasumivr.poll_interval_s を弾く" do
       target, _ = usecase
 

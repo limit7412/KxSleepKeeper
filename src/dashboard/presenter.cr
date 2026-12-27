@@ -1,0 +1,110 @@
+require "../height/models"
+require "../height/usecase"
+require "../oyasumivr/models"
+require "./models"
+
+module Dashboard
+  # 画面へ出す元になる、ある時点の状態。
+  record State,
+    # 高さの保護がいまどの段階にいるか。
+    phase : Height::Usecase::Phase,
+    mode : Height::Mode,
+    # 測り始めてからトラッキングを失った回数。
+    lost_count : Int32,
+    # 手動で覚えた高さ。
+    remembered_height : Float64?,
+    oyasumivr : OyasumiVR::Status,
+    # ボタンを押した結末。
+    notice : String,
+    # 新しいものを末尾に置く。
+    history : Array(Height::Record)
+
+  # 状態を、画面へ出す内容へ直す。
+  #
+  # 札はトラッキング、高さの保護、睡眠モードの順に並べる。
+  class Presenter
+    ACTION_REMEMBER = "action.remember_height"
+    ACTION_RESTORE  = "action.restore_height"
+
+    def initialize(@translate : Proc(String, Hash(String, String), String))
+    end
+
+    def snapshot(state : State) : Snapshot
+      Snapshot.new(
+        note: "",
+        cards: [tracking(state), height(state), sleep(state.oyasumivr)],
+        buttons: [
+          Button.new(t("tray.menu.remember_height"), ACTION_REMEMBER),
+          Button.new(t("tray.menu.restore_height"), ACTION_RESTORE),
+        ],
+        notice: state.notice,
+        # 新しいものを上に出す。
+        rows: state.history.reverse.map { |record| row(record) },
+      )
+    end
+
+    private def t(key : String, vars = {} of String => String) : String
+      @translate.call(key, vars)
+    end
+
+    private def tracking(state : State) : Card
+      value, tone = case state.phase
+                    in .idle?     then {t("dashboard.tracking.idle"), Tone::Muted}
+                    in .tracking? then {t("dashboard.tracking.ok"), Tone::Ok}
+                    in .lost?     then {t("dashboard.tracking.lost"), Tone::Warn}
+                    in .settling? then {t("dashboard.tracking.settling"), Tone::Warn}
+                    end
+      Card.new(t("dashboard.tracking.title"), value, tone, t("dashboard.tracking.lost_count", {"count" => state.lost_count.to_s}))
+    end
+
+    private def height(state : State) : Card
+      value, tone = case state.mode
+                    in .off?     then {t("dashboard.height.off"), Tone::Muted}
+                    in .observe? then {t("dashboard.height.observe"), Tone::Accent}
+                    in .restore? then {t("dashboard.height.restore"), Tone::Ok}
+                    end
+      detail = if height = state.remembered_height
+                 t("dashboard.height.remembered", {"value" => "%.2f" % height})
+               else
+                 t("dashboard.height.not_remembered")
+               end
+      Card.new(t("dashboard.height.title"), value, tone, detail)
+    end
+
+    private def sleep(status : OyasumiVR::Status) : Card
+      value, tone = case status
+                    in .disabled?  then {t("dashboard.sleep.disabled"), Tone::Muted}
+                    in .not_found? then {t("dashboard.sleep.not_found"), Tone::Warn}
+                    in .connected? then {t("dashboard.sleep.awake"), Tone::Muted}
+                    in .asleep?    then {t("dashboard.sleep.asleep"), Tone::Ok}
+                    end
+      Card.new(t("dashboard.sleep.title"), value, tone, t("dashboard.sleep.source"))
+    end
+
+    private def row(record : Height::Record) : Row
+      vars = {
+        "delta"   => "%+.2f" % record.height_delta,
+        "seconds" => record.lost_for.total_seconds.round.to_i.to_s,
+      }
+      label, tone, text = case record.outcome
+                          in .unchanged?
+                            {t("dashboard.record.lost"), Tone::Muted, t("dashboard.record.unchanged", vars)}
+                          in .observed?
+                            {t("dashboard.record.observed"), Tone::Accent, t("dashboard.record.observed_text", vars)}
+                          in .corrected?
+                            {t("dashboard.record.corrected"), Tone::Ok, t("dashboard.record.corrected_text", vars)}
+                          in .not_sleeping?
+                            {t("dashboard.record.observed"), Tone::Accent, t("dashboard.record.not_sleeping", vars)}
+                          in .out_of_range?
+                            {t("dashboard.record.skipped"), Tone::Warn, t("dashboard.record.out_of_range", vars)}
+                          in .no_baseline?
+                            {t("dashboard.record.lost"), Tone::Muted, t("dashboard.record.no_baseline", vars)}
+                          in .write_failed?
+                            {t("dashboard.record.failed"), Tone::Ng, t("dashboard.record.write_failed", vars)}
+                          in .gave_up?
+                            {t("dashboard.record.failed"), Tone::Ng, t("dashboard.record.gave_up", vars)}
+                          end
+      Row.new(record.at, label, tone, text)
+    end
+  end
+end

@@ -16,6 +16,7 @@ Locking the foot direction is not implemented yet.
 - Starts when SteamVR starts and exits when SteamVR exits
 - Records the height shift when the HMD loses tracking and recovers. With a config change, it restores the original height
 - Reads the OyasumiVR sleep mode and restores the height only while sleep mode is on
+- Shows a tab in the SteamVR dashboard with the status and recent records. You can remember and restore the height from there
 - Reads a config file and reloads it after manual edits
 - Writes daily-rotated logs
 - Checks for new versions, and downloads and applies them from the tray menu
@@ -23,7 +24,7 @@ Locking the foot direction is not implemented yet.
 The following are planned.
 
 - Locking the foot direction (implemented as a SteamVR driver)
-- Settings and status in the SteamVR dashboard
+- Settings in the SteamVR dashboard
 
 ## Requirements
 
@@ -81,6 +82,21 @@ You can also restore the height by hand from the tray menu.
 "Remember current height" stores the current HMD height, and "Restore height now" returns to it.
 If nothing has been remembered, it returns to the height just before tracking was last lost.
 The manual actions work regardless of `height.mode` and the sleep mode.
+
+### Dashboard tab
+
+A "KxSleepKeeper" tab appears in the SteamVR dashboard.
+You can check the following without taking off the HMD.
+
+- HMD tracking state and how many times tracking was lost
+- The height protection mode and the remembered height
+- The OyasumiVR sleep mode
+- Recent records (how long tracking was lost, the height difference, and what was done)
+
+The tab has "Remember current height" and "Restore height now" buttons, which do the same as the tray menu.
+Settings cannot be changed from the tab. Edit the config file instead.
+
+Set `dashboard.enabled` to `false` in the config file if you do not want the tab.
 
 ## Updates
 

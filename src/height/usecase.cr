@@ -66,6 +66,8 @@ module Height
     getter history : Array(Record) = [] of Record
     # 手動で覚えた高さ。
     getter remembered_height : Float64?
+    # 測り始めてからトラッキングを失った回数。落ち着く前に失い直したぶんは数えない。
+    getter lost_count : Int32 = 0
 
     private record Sample, at : Time::Instant, position : Position
 
@@ -173,6 +175,7 @@ module Height
       @lost_at = nil
       @recovered_at = nil
       @attempts = 0
+      @lost_count = 0
     end
 
     private def current_sample : HmdSample?
@@ -201,6 +204,7 @@ module Height
       @attempts = 0
       @window.clear
       @phase = Phase::Lost
+      @lost_count += 1
       Log.info { "HMD がトラッキングを失った (tracking result #{sample.tracking_result})" }
     end
 
