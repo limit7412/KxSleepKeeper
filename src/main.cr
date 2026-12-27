@@ -23,6 +23,7 @@ require "./update/installer"
 require "./update/models"
 require "./update/repository"
 require "./update/usecase"
+require "./xsoverlay/repository"
 
 # composition root。
 # 設定の解決、アダプタの選択、usecase への依存注入をここで一度だけ行う。
@@ -128,6 +129,9 @@ module KxSleepKeeper
       @height.sleeping = -> { !@oyasumivr.enabled? || @oyasumivr.state.asleep? }
       # 直近に見た連携の状態。変わったときだけログへ書くために持つ。
       @oyasumivr_status = OyasumiVR::Status::Disabled
+      # HMD の中へ出す通知の送り先。トレイのバルーンは HMD を被っている間は見えない。
+      @xsoverlay = XSOverlay::WebsocketRepository.new
+      @height.on_record = ->(record : Height::Record) { notify_record(record) }
       # SteamVR のダッシュボードのタブ。設定で無効にしている間と、例外で止めた後は nil である。
       @dashboard = nil.as(Dashboard::Usecase?)
       # タブの描画先。作るのは 1 回だけで、以後は使い回す。
@@ -256,6 +260,7 @@ module KxSleepKeeper
       @height.settings = height_settings(root.height)
       @oyasumivr.configure(root.sleep.oyasumivr.enabled, root.sleep.oyasumivr.poll_interval_s.seconds)
       sync_dashboard(root)
+      @xsoverlay.configure(root.xsoverlay.enabled, root.xsoverlay.port)
       # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
       # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
       check_update unless @update.checked?(root.update.channel)
@@ -965,6 +970,30 @@ module KxSleepKeeper
       # HMD を被っている間はバルーンが見えないので、ダッシュボードのタブにも同じ結末を出す。
       @height_notice = "#{Time.local.to_s("%H:%M")} #{title_text}: #{body_text}"
       @errors.notify(title_text, body_text)
+      # 手動の操作は、押した人がその場で結末を待っている。音も鳴らす。
+      @xsoverlay.notify(XSOverlay::Notification.new(title_text, body_text))
+    end
+
+    # 自動の判定の結末を XSOverlay へ出す。
+    #
+    # 出すのは、高さを動かしたときと、動かすべきなのに動かせなかったときだけである。
+    # 睡眠モードの間は出さない。寝ている人の目の前に通知を出すことになる。
+    # 睡眠モードを読んでいない場合は寝ているかが分からないので、音を鳴らさずに出す。
+    private def notify_record(record : Height::Record) : Nil
+      key = case record.outcome
+            when .corrected?    then "notify.height_auto_corrected"
+            when .out_of_range? then "notify.height_auto_out_of_range"
+            when .write_failed? then "notify.height_auto_failed"
+            when .gave_up?      then "notify.height_auto_failed"
+            end
+      return unless key
+      return if @oyasumivr.enabled? && @oyasumivr.state.asleep?
+
+      value = {"value" => "%.2f" % record.height_delta.abs}
+      @xsoverlay.notify(XSOverlay::Notification.new(
+        Runtime::I18n.t("#{key}.title"), Runtime::I18n.t("#{key}.body", value), silent: true))
+    rescue exception
+      Log.warn(exception: exception) { "XSOverlay への通知に失敗した" }
     end
 
     # ダッシュボードのタブを、設定の有効と無効に合わせる。
@@ -1156,6 +1185,7 @@ module KxSleepKeeper
       @tray.stop rescue nil
       # タブは OpenVR の接続を借りているので、接続を閉じる前に片付ける。
       @dashboard.try(&.stop) rescue nil
+      @xsoverlay.stop rescue nil
       @openvr.close rescue nil
     end
   end

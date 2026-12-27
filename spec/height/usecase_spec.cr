@@ -48,6 +48,18 @@ end
 
 describe Height::Usecase do
   describe "#step" do
+    it "記録を足すたびに、フックへ知らせる" do
+      driver = Driver.new
+      seen = [] of Height::Outcome
+      driver.usecase.on_record = ->(record : Height::Record) { seen << record.outcome; nil }
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      seen.should eq [Height::Outcome::Corrected]
+    end
+
     it "復帰後に高さがずれていれば、ロスト前の高さへ戻す" do
       driver = Driver.new
       driver.warm_up

@@ -78,6 +78,9 @@ module Height
     # 手動の操作はこれを問わない。利用者がその場で選んだ操作である。
     property sleeping : Proc(Bool) = -> { true }
 
+    # 記録を 1 件足すたびに呼ぶフック。composition root が通知を差し込む。
+    property on_record : Proc(Record, Nil) = ->(_record : Record) { }
+
     def initialize(@repository : Repository, @settings : Settings = Settings.new, @clock : Proc(Time) = -> { Time.local })
       @window = [] of Sample
       @session = 0_i64
@@ -299,7 +302,8 @@ module Height
     end
 
     private def add_record(outcome : Outcome, delta : Float64, horizontal : Float64) : Nil
-      @history << Record.new(@clock.call, outcome, @lost_for, delta, horizontal)
+      record = Record.new(@clock.call, outcome, @lost_for, delta, horizontal)
+      @history << record
       @history.shift if @history.size > HISTORY_LIMIT
 
       detail = "ロスト #{@lost_for.total_seconds.round(1)} 秒、高さの差 #{signed(delta)} m、水平の差 #{signed(horizontal)} m"
@@ -321,6 +325,7 @@ module Height
       in .gave_up?
         Log.warn { "復帰した。#{MAX_ATTEMPTS} 回書き直しても高さが戻らないため打ち切る: #{detail}" }
       end
+      @on_record.call(record)
     end
 
     # 基準位置を動かして、HMD の高さを delta だけ下げる。

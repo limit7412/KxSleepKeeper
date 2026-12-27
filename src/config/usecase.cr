@@ -259,6 +259,9 @@ module Config
       unless (1..60).includes?(root.sleep.oyasumivr.poll_interval_s)
         errors << ValidationError.new("睡眠モード", "sleep.oyasumivr.poll_interval_s は 1 から 60 の範囲で指定する")
       end
+      unless (1..65535).includes?(root.xsoverlay.port)
+        errors << ValidationError.new("XSOverlay", "xsoverlay.port は 1 から 65535 の範囲で指定する")
+      end
       errors
     end
 

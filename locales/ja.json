@@ -103,5 +103,11 @@
   "dashboard.record.out_of_range": "{seconds} 秒のロスト。高さの差 {delta} m は上限を超えています",
   "dashboard.record.no_baseline": "{seconds} 秒のロスト。ロスト前の位置が足りず、比べられません",
   "dashboard.record.write_failed": "{seconds} 秒のロスト。高さの差 {delta} m を戻せませんでした",
-  "dashboard.record.gave_up": "{seconds} 秒のロスト。復帰後の位置が定まらず、判定を諦めました"
+  "dashboard.record.gave_up": "{seconds} 秒のロスト。復帰後の位置が定まらず、判定を諦めました",
+  "notify.height_auto_corrected.title": "高さを戻しました",
+  "notify.height_auto_corrected.body": "トラッキングの復帰後に、高さのずれ {value} m を戻しました",
+  "notify.height_auto_out_of_range.title": "高さを戻しませんでした",
+  "notify.height_auto_out_of_range.body": "トラッキングの復帰後の高さのずれが {value} m あり、設定の上限を超えています",
+  "notify.height_auto_failed.title": "高さを戻せませんでした",
+  "notify.height_auto_failed.body": "トラッキングの復帰後に高さが {value} m ずれていますが、戻せませんでした。詳細はログを確認してください"
 }
