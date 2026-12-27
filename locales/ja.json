@@ -1,0 +1,21 @@
+{
+  "tray.menu.open_config": "設定ファイルを開く",
+  "tray.menu.reload_config": "設定を再読み込み",
+  "tray.menu.register_steamvr": "SteamVR 自動起動を登録",
+  "tray.menu.unregister_steamvr": "SteamVR 自動起動を解除",
+  "tray.menu.open_logs": "ログフォルダを開く",
+  "tray.menu.quit": "終了",
+  "tray.tip.steamvr_connected": "SteamVR に接続しています",
+  "tray.tip.steamvr_disconnected": "SteamVR に接続していません",
+  "error.steamvr_start": "SteamVR の初期化",
+  "error.steamvr_poll": "SteamVR のイベント確認",
+  "error.steamvr_register": "SteamVR への登録",
+  "error.steamvr_unregister": "SteamVR 登録の解除",
+  "error.tray_action": "トレイの操作",
+  "error.tray_pump": "トレイのメッセージ処理",
+  "notify.config_invalid.title": "設定を読み込めませんでした",
+  "notify.config_reloaded.title": "設定を再読み込みしました",
+  "notify.config_reloaded.body": "編集した設定を反映しました",
+  "notify.steamvr_unregister_partial.title": "SteamVR の登録解除が途中で止まりました",
+  "notify.steamvr_unregister_partial.body": "自動起動は無効にしました。vrmanifest の登録を解除できなかったため、SteamVR 側にアプリの登録が残っています"
+}
