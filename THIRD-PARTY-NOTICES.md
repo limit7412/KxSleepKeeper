@@ -45,6 +45,17 @@ SteamVR がインストールしたものを実行時にロードして呼び出
 KxSleepKeeper は OpenVR のヘッダに記述された関数テーブルの構造と定数を写したコードを含むため、
 その部分について BSD 3-Clause License の表記を掲げる。
 
+足の向きの固定に使うドライバ（`driver_kxsleepkeeper.dll`）は、OpenVR SDK のヘッダ `openvr_driver.h` を取り込んでビルドしている。
+ヘッダとライセンスの全文は `driver/third_party/openvr/` に置き、配布物の zip には全文を `driver/OPENVR-LICENSE.txt` として含める。
+
+## OpenVR Space Calibrator
+
+- ライセンス: MIT License
+- https://github.com/pushrax/OpenVR-SpaceCalibrator
+
+ドライバが別のドライバの機器の姿勢を書き換える方式（`IVRServerDriverHost::TrackedDevicePoseUpdated` を横取りし、`qWorldFromDriverRotation` と `vecWorldFromDriverTranslation` へ補正を掛ける）を参考にした。
+コードは写していない。横取りの方法も異なり、関数の書き換えではなく仮想関数テーブルの差し替えで行っている。
+
 ## KxNotifyUtils
 
 - ライセンス: MIT License

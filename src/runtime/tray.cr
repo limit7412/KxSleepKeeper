@@ -30,6 +30,8 @@ module Runtime
       OpenReleasePage   = 10
       RememberHeight    = 11
       RestoreHeight     = 12
+      ToggleAnchor      = 13
+      ReAnchor          = 14
     end
 
     # 更新の進み具合。メニューに出す項目を選ぶために持つ。
@@ -62,6 +64,9 @@ module Runtime
     end
 
     property steamvr_registered : Bool = false
+
+    # 足の向きを固定しているか。メニューの項目の文言を選ぶために持つ。
+    property anchored : Bool = false
 
     property update_state : UpdateState = UpdateState::None
     # 新しい版のリリースページを開けるか。
@@ -280,6 +285,14 @@ module Runtime
         # 高さの操作は HMD の位置を読むため、SteamVR につながっている間だけ選べる。
         append(menu, Command::RememberHeight, I18n.t("tray.menu.remember_height"), enabled: @steamvr_available)
         append(menu, Command::RestoreHeight, I18n.t("tray.menu.restore_height"), enabled: @steamvr_available)
+        separator(menu)
+        # 足の向きの固定はドライバへ指示を出すので、これも SteamVR につながっている間だけ選べる。
+        if @anchored
+          append(menu, Command::ToggleAnchor, I18n.t("tray.menu.release_anchor"), enabled: @steamvr_available)
+          append(menu, Command::ReAnchor, I18n.t("tray.menu.re_anchor"), enabled: @steamvr_available)
+        else
+          append(menu, Command::ToggleAnchor, I18n.t("tray.menu.anchor"), enabled: @steamvr_available)
+        end
         separator(menu)
         append(menu, Command::CheckUpdate, I18n.t("tray.menu.check_update"))
         append_update_action(menu)

@@ -195,6 +195,92 @@ module SteamVR
       )
     end
 
+    # スタンディング空間での全機器の今の姿勢。添字が機器の番号である。
+    # 初期化できていなければ空の配列を返す。
+    def device_poses : Array(DevicePose)
+      return [] of DevicePose unless @opened
+
+      call = Proc(Int32, Float32, LibOpenVR::TrackedDevicePose*, UInt32, Nil).new(
+        @system.value.get_device_to_absolute_tracking_pose, Pointer(Void).null,
+      )
+      poses = StaticArray(LibOpenVR::TrackedDevicePose, LibOpenVR::MAX_TRACKED_DEVICE_COUNT).new do
+        LibOpenVR::TrackedDevicePose.new
+      end
+      call.call(LibOpenVR::TRACKING_UNIVERSE_STANDING, 0_f32, poses.to_unsafe, poses.size.to_u32)
+
+      poses.to_a.map do |pose|
+        DevicePose.new(
+          pose.device_to_absolute_tracking.m,
+          pose.tracking_result,
+          pose.pose_is_valid != 0,
+          pose.device_is_connected != 0,
+        )
+      end
+    end
+
+    # 機器のトラッキングシステムの名前（"lighthouse" など）。読めなければ空文字列を返す。
+    def device_tracking_system(index : Int32) : String
+      device_string(index, LibOpenVR::PROP_TRACKING_SYSTEM_NAME)
+    end
+
+    # 機器のシリアル番号。読めなければ空文字列を返す。
+    def device_serial(index : Int32) : String
+      device_string(index, LibOpenVR::PROP_SERIAL_NUMBER)
+    end
+
+    # その手のコントローラーで押されているボタン。ビットの位置が EVRButtonId である。
+    # コントローラーが無いか、状態を読めなければ nil を返す。
+    #
+    # アクションを定義する新しい入力の仕組みではなく、機器の状態をそのまま読む。
+    # 読むのは長押し 1 つで、コントローラーの種類ごとの割り当てを利用者に求めたくないためである。
+    def controller_buttons(hand : Hand) : UInt64?
+      index = controller_index(hand)
+      return nil unless index
+
+      call = Proc(UInt32, LibOpenVR::VRControllerState*, UInt32, Bool).new(
+        @system.value.get_controller_state, Pointer(Void).null,
+      )
+      state = LibOpenVR::VRControllerState.new
+      return nil unless call.call(index, pointerof(state), sizeof(LibOpenVR::VRControllerState).to_u32)
+      state.button_pressed
+    end
+
+    # その手のコントローラーを 1 回だけ短く震わせる。microseconds は 1 回の長さで、上限は 3999 である。
+    # 続けて震わせるには、数ミリ秒おきに呼び続ける。
+    def haptic_pulse(hand : Hand, microseconds : Int32) : Nil
+      index = controller_index(hand)
+      return unless index
+
+      call = Proc(UInt32, UInt32, UInt16, Nil).new(@system.value.trigger_haptic_pulse, Pointer(Void).null)
+      call.call(index, 0_u32, microseconds.clamp(0, 3999).to_u16)
+    end
+
+    private def controller_index(hand : Hand) : UInt32?
+      return nil unless @opened
+
+      role = hand.left? ? LibOpenVR::CONTROLLER_ROLE_LEFT_HAND : LibOpenVR::CONTROLLER_ROLE_RIGHT_HAND
+      call = Proc(Int32, UInt32).new(
+        @system.value.get_tracked_device_index_for_controller_role, Pointer(Void).null,
+      )
+      index = call.call(role)
+      index == LibOpenVR::TRACKED_DEVICE_INDEX_INVALID ? nil : index
+    end
+
+    private def device_string(index : Int32, property : Int32) : String
+      return "" unless @opened
+      return "" unless (0...LibOpenVR::MAX_TRACKED_DEVICE_COUNT).includes?(index)
+
+      call = Proc(UInt32, Int32, UInt8*, UInt32, Int32*, UInt32).new(
+        @system.value.get_string_tracked_device_property, Pointer(Void).null,
+      )
+      buffer = Bytes.new(256)
+      error = 0
+      # 戻り値は終端の NUL を含む長さである。
+      length = call.call(index.to_u32, property, buffer.to_unsafe, buffer.size.to_u32, pointerof(error))
+      return "" unless error == LibOpenVR::ERROR_NONE && length > 1 && length <= buffer.size
+      String.new(buffer[0, length - 1]).scrub
+    end
+
     # openvrpaths.vrpath の runtime 配列から openvr_api.dll を探す。
     private def load_library : Bool
       return true unless @library.null?

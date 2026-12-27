@@ -26,6 +26,13 @@ jobs:
       - name: 単体テストを実行する
         run: crystal spec
 
+      # ドライバの計算と通信の形式は OpenVR にも Windows にも依らないので、ここでも確かめる。
+      - name: ドライバの単体テストを実行する
+        run: |
+          cmake -S driver -B driver/build
+          cmake --build driver/build
+          ctest --test-dir driver/build --output-on-failure
+
       # 実際に配布するのは Windows 版であり、
       # Windows 向けのコード（FFI 宣言、トレイ）は、Linux ではここでしか型検査されない。
       - name: Windows 向けの型検査を行う

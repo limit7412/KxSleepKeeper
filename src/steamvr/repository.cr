@@ -13,6 +13,12 @@ module SteamVR
     end
   end
 
+  # コントローラーを持つ手。
+  enum Hand
+    Left
+    Right
+  end
+
   # OpenVR 呼び出しの境界。
   # 実装は openvr_repository.cr が openvr_api.dll の動的ロードで提供する。
   abstract class Repository

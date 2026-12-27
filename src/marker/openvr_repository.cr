@@ -1,0 +1,126 @@
+require "log"
+require "ovr_overlaykit_cr"
+require "../steamvr/openvr_repository"
+require "./repository"
+
+module Marker
+  # OpenVR を呼ぶ Repository 実装。
+  #
+  # OpenVR の初期化は SteamVR 連携コンテキストが持つ 1 つを使う。
+  # IVROverlay の関数テーブルの並びは、ダッシュボードのタブと同じライブラリの宣言を使う。
+  class OpenVRRepository < Repository
+    Log = ::Log.for("marker")
+
+    alias LibOverlay = OvrOverlaykit::LibOpenVR
+
+    IVROVERLAY_VERSION = "IVROverlay_028"
+    OVERLAY_KEY        = "kairo.kxsleepkeeper.marker"
+    OVERLAY_NAME       = "KxSleepKeeper Marker"
+
+    # ETrackingUniverseOrigin_TrackingUniverseStanding
+    UNIVERSE_STANDING = 1
+    # ETrackingResult_Running_OK
+    RUNNING_OK = 200
+    HEAD_INDEX =   0
+
+    def initialize(@openvr : SteamVR::OpenVRRepository)
+      @table = Pointer(LibOverlay::IVROverlayFnTable).null
+      # 関数テーブルと板を受け取ったときの初期化の番号。変わっていたら取り直す。
+      @table_session = 0_i64
+      @handle = LibOverlay::OVERLAY_HANDLE_INVALID
+    end
+
+    def body(hips : Array(Int32), feet : Array(Int32)) : Body
+      poses = @openvr.device_poses
+      Body.new(average(poses, [HEAD_INDEX]), average(poses, hips), average(poses, feet))
+    end
+
+    def show(pixels : Bytes, width : Int32, height : Int32, placement : Placement) : Bool
+      return false unless pixels.size == width * height * 4
+      handle = resolve_overlay
+      return false unless handle
+      table = @table
+
+      raw = Proc(UInt64, Void*, UInt32, UInt32, UInt32, Int32).new(table.value.set_overlay_raw, Pointer(Void).null)
+      return false unless check("SetOverlayRaw", raw.call(handle, pixels.to_unsafe.as(Void*), width.to_u32, height.to_u32, 4_u32))
+
+      width_m = Proc(UInt64, Float32, Int32).new(table.value.set_overlay_width_in_meters, Pointer(Void).null)
+      return false unless check("SetOverlayWidthInMeters", width_m.call(handle, placement.width_m))
+
+      matrix = placement.matrix
+      transform = Proc(UInt64, Int32, Float32*, Int32).new(table.value.set_overlay_transform_absolute, Pointer(Void).null)
+      return false unless check("SetOverlayTransformAbsolute", transform.call(handle, UNIVERSE_STANDING, matrix.to_unsafe))
+
+      check("ShowOverlay", Proc(UInt64, Int32).new(table.value.show_overlay, Pointer(Void).null).call(handle))
+    end
+
+    def fade(alpha : Float64) : Nil
+      handle = current_overlay
+      return unless handle
+      call = Proc(UInt64, Float32, Int32).new(@table.value.set_overlay_alpha, Pointer(Void).null)
+      call.call(handle, alpha.clamp(0.0, 1.0).to_f32)
+    end
+
+    def hide : Nil
+      handle = current_overlay
+      return unless handle
+      Proc(UInt64, Int32).new(@table.value.hide_overlay, Pointer(Void).null).call(handle)
+    end
+
+    # 追跡できている機器の位置の平均。1 つも無ければ nil を返す。
+    private def average(poses : Array(SteamVR::DevicePose), indices : Array(Int32)) : Point?
+      x = y = z = 0.0
+      count = 0
+      indices.each do |index|
+        pose = poses[index]?
+        next unless pose && pose.valid? && pose.connected? && pose.tracking_result == RUNNING_OK
+        matrix = pose.matrix
+        x += matrix[3]
+        y += matrix[7]
+        z += matrix[11]
+        count += 1
+      end
+      count == 0 ? nil : Point.new(x / count, y / count, z / count)
+    end
+
+    # いまの初期化で作った板。作っていなければ nil を返す。
+    private def current_overlay : UInt64?
+      return nil unless @openvr.opened? && @openvr.session == @table_session
+      return nil if @table.null? || @handle == LibOverlay::OVERLAY_HANDLE_INVALID
+      @handle
+    end
+
+    # 板を返す。無ければ作る。SteamVR につながっていなければ nil を返す。
+    private def resolve_overlay : UInt64?
+      return nil unless @openvr.opened?
+      current_overlay.try { |handle| return handle }
+
+      # SteamVR へつなぎ直した後は、前の関数テーブルも板も使えない。
+      @table = @openvr.interface(IVROVERLAY_VERSION).as(LibOverlay::IVROverlayFnTable*)
+      @table_session = @openvr.session
+      @handle = LibOverlay::OVERLAY_HANDLE_INVALID
+      if @table.null?
+        Log.warn { "SteamVR が #{IVROVERLAY_VERSION} に対応していないため、矢印を出せない" }
+        return nil
+      end
+
+      create = Proc(UInt8*, UInt8*, UInt64*, Int32).new(@table.value.create_overlay, Pointer(Void).null)
+      handle = LibOverlay::OVERLAY_HANDLE_INVALID
+      error = create.call(OVERLAY_KEY.to_unsafe, OVERLAY_NAME.to_unsafe, pointerof(handle))
+      if error == LibOverlay::OVERLAY_ERROR_KEY_IN_USE
+        # 前の起動が片付けずに終わると、同じ名前の板が残る。それを使う。
+        find = Proc(UInt8*, UInt64*, Int32).new(@table.value.find_overlay, Pointer(Void).null)
+        error = find.call(OVERLAY_KEY.to_unsafe, pointerof(handle))
+      end
+      return nil unless check("CreateOverlay", error)
+
+      @handle = handle
+    end
+
+    private def check(operation : String, error : Int32) : Bool
+      return true if error == LibOverlay::ERROR_NONE
+      Log.warn { "#{operation} が失敗した (#{error})" }
+      false
+    end
+  end
+end

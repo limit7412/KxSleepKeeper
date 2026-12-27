@@ -80,7 +80,7 @@ jobs:
             exit 0
           fi
 
-          # exe の中身が変わるファイルだけを対象とする。
+          # exe と、zip で一緒に配るドライバの中身が変わるファイルだけを対象とする。
           #
           # ビルドの複合アクションはコンパイル引数を持つため、変えると同じソースでも中身が変わる。
           # scripts/build.ps1 も同じ理由で対象にする。
@@ -100,7 +100,9 @@ jobs:
               case "$FILE" in
                 spec/*)
                   ;;
-                src/*|res/*|locales/*|shard.yml|shard.lock|scripts/build.ps1|.github/actions/build-windows/*)
+                driver/test/*)
+                  ;;
+                src/*|res/*|locales/*|shard.yml|shard.lock|scripts/build.ps1|.github/actions/build-windows/*|driver/*|scripts/build-driver.ps1|scripts/install-driver.ps1|scripts/package.ps1)
                   echo "exe の中身が変わる変更: $FILE"
                   RELEVANT=true
                   ;;

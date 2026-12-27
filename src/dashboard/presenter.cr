@@ -1,3 +1,4 @@
+require "../anchor/models"
 require "../height/models"
 require "../height/usecase"
 require "../oyasumivr/models"
@@ -17,7 +18,17 @@ module Dashboard
     # ボタンを押した結末。
     notice : String,
     # 新しいものを末尾に置く。
-    history : Array(Height::Record)
+    history : Array(Height::Record),
+    # 足の向きの固定。設定で無効にしている間は nil にする。
+    anchor : AnchorState? = nil
+
+  # 足の向きの固定の、ある時点の状態。
+  record AnchorState,
+    link : Anchor::Link,
+    anchored : Bool,
+    mode : Anchor::Mode,
+    # いま掛けている補正の角度（度）。腰と足の 2 段の合計である。
+    correction_deg : Float64
 
   # 状態を、画面へ出す内容へ直す。
   #
@@ -25,6 +36,7 @@ module Dashboard
   class Presenter
     ACTION_REMEMBER = "action.remember_height"
     ACTION_RESTORE  = "action.restore_height"
+    ACTION_ANCHOR   = "action.toggle_anchor"
 
     def initialize(@translate : Proc(String, Hash(String, String), String))
     end
@@ -32,11 +44,12 @@ module Dashboard
     def snapshot(state : State) : Snapshot
       Snapshot.new(
         note: "",
-        cards: [tracking(state), height(state), sleep(state.oyasumivr)],
+        cards: [tracking(state), height(state), anchor(state.anchor), sleep(state.oyasumivr)].compact,
         buttons: [
           Button.new(t("tray.menu.remember_height"), ACTION_REMEMBER),
           Button.new(t("tray.menu.restore_height"), ACTION_RESTORE),
-        ],
+          anchor_button(state.anchor),
+        ].compact,
         notice: state.notice,
         # 新しいものを上に出す。
         rows: state.history.reverse.map { |record| row(record) },
@@ -69,6 +82,35 @@ module Dashboard
                  t("dashboard.height.not_remembered")
                end
       Card.new(t("dashboard.height.title"), value, tone, detail)
+    end
+
+    # 足の向きの固定の札。設定で無効にしている間は出さない。
+    private def anchor(state : AnchorState?) : Card?
+      return nil unless state
+
+      mode = state.mode.direction? ? t("dashboard.anchor.mode_direction") : t("dashboard.anchor.mode_freeze")
+      value, tone, detail =
+        case state.link
+        in .unknown?
+          {t("dashboard.anchor.unknown"), Tone::Muted, mode}
+        in .missing?
+          {t("dashboard.anchor.driver_missing"), Tone::Warn, t("dashboard.anchor.driver_missing_detail")}
+        in .incompatible?
+          {t("dashboard.anchor.driver_incompatible"), Tone::Ng, t("dashboard.anchor.driver_incompatible_detail")}
+        in .ready?
+          if state.anchored
+            applied = state.mode.direction? ? t("dashboard.anchor.correction", {"value" => "%+.0f" % state.correction_deg}) : mode
+            {t("dashboard.anchor.anchored"), Tone::Ok, applied}
+          else
+            {t("dashboard.anchor.released"), Tone::Muted, mode}
+          end
+        end
+      Card.new(t("dashboard.anchor.title"), value, tone, detail)
+    end
+
+    private def anchor_button(state : AnchorState?) : Button?
+      return nil unless state
+      Button.new(state.anchored ? t("tray.menu.release_anchor") : t("tray.menu.anchor"), ACTION_ANCHOR)
     end
 
     private def sleep(status : OyasumiVR::Status) : Card
