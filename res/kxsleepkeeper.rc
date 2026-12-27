@@ -1,0 +1,53 @@
+// このファイルは UTF-8 で書く。
+//
+// rc.exe は BOM も #pragma code_page も無いファイルを、システムの ANSI コードページで読む。
+// 日本語をそのまま書くとその解釈で UTF-16 へ変換され、exe のバージョン情報が文字化けする。
+// BOM を付ける手もあるが、scripts/build.ps1 が -Version でこのファイルを書き戻すときに
+// BOM 無しの UTF-8 で書くため、pragma で宣言するほうが噛み合う。
+#pragma code_page(65001)
+
+#include <winver.h>
+
+// トレイと実行ファイルのアイコン。
+// Tray::APP_ICON_RESOURCE がこの ID を LoadIconW に渡す。
+//
+// 版の名前に -test が付くプレリリースでは、scripts/build.ps1 がこの行のファイルを
+// 地と印の色を入れ替えた kxsleepkeeper-test.ico へ書き換えてからコンパイルする。
+1 ICON "kxsleepkeeper.ico"
+
+// exe のバージョン情報。
+// exe 単体は同梱の LICENSE を持たないため、ライセンスの所在をここにも書く。
+1 VERSIONINFO
+FILEVERSION 0, 1, 0, 0
+PRODUCTVERSION 0, 1, 0, 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+{
+  BLOCK "StringFileInfo"
+  {
+    BLOCK "041104b0"
+    {
+      VALUE "CompanyName", "limit7412\0"
+      // FileDescription はトレイのバルーンにアプリ名として出る。
+      // Windows 10 以降ではバルーンがトーストとして描かれ、パッケージ化していない exe では
+      // ここがその 1 行目になる。説明文を入れると通知のたびに長い 1 行が出るため、名前だけにする。
+      VALUE "FileDescription", "KxSleepKeeper\0"
+      // 説明文はこちらへ置く。exe のプロパティには出るが、通知には出ない。
+      //
+      // 日本語を残す先でもある。ここが全て ASCII になると、
+      // 「バージョン情報が文字化けしていないことを確かめる」CI が
+      // 符号化の誤りを検出できなくなる。ASCII はどのコードページでも同じに読めるためである。
+      VALUE "Comments", "VR 睡眠中の足の向きと床の高さを保つ常駐アプリ\0"
+      VALUE "FileVersion", "0.1.0\0"
+      VALUE "InternalName", "KxSleepKeeper\0"
+      VALUE "OriginalFilename", "KxSleepKeeper.exe\0"
+      VALUE "ProductName", "KxSleepKeeper\0"
+      VALUE "ProductVersion", "0.1.0\0"
+      VALUE "LegalCopyright", "MIT License. See LICENSE and THIRD-PARTY-NOTICES.md in the repository.\0"
+    }
+  }
+  BLOCK "VarFileInfo"
+  {
+    VALUE "Translation", 0x411, 1200
+  }
+}

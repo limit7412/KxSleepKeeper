@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  # 型検査と単体テストを先に回して、Windows ランナーを待たずに壊れているとわかるようにする。
+  check:
+    name: 型検査と単体テスト (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: crystal-lang/install-crystal@v1.10.0
+        with:
+          crystal: 1.22.3
+
+      - name: 依存 shard を取得する
+        run: shards install
+
+      - name: 書式を確かめる
+        run: crystal tool format --check src spec
+
+      - name: 単体テストを実行する
+        run: crystal spec
+
+      # 実際に配布するのは Windows 版であり、
+      # Windows 向けのコード（FFI 宣言、トレイ）は、Linux ではここでしか型検査されない。
+      - name: Windows 向けの型検査を行う
+        run: crystal build --cross-compile --target x86_64-pc-windows-msvc src/main.cr -o kx
+
+  build:
+    name: ビルド (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # ビルドの手順はリリースとプレリリースでも使うため複合アクションに置いてある。
+      # CI とリリースで違う手順を踏むと、CI が通ったのにリリースで落ちる状態が起きる。
+      # バージョンは渡さない。配布物ではないため、ソースの既定値のままでよい。
+      - uses: $/.github/actions/build-windows
+
+      - name: 単体テストを実行する
+        # FFI 宣言のコンパイル確認を兼ねて Windows でも実行する。
+        run: crystal spec
+
+      - name: 配布用の zip を作る
+        # zip を作るのはリリースとプレリリースだけなので、ここで動かさないと
+        # scripts/package.ps1 の誤りにリリースの時点まで気付けない。
+        id: package
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - name: 成果物を保存する
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: KxSleepKeeper
+          path: |
+            KxSleepKeeper.exe
+            ${{ steps.package.outputs.path }}
