@@ -174,6 +174,27 @@ module SteamVR
       Proc(Nil).new(@system.value.acknowledge_quit_exiting, Pointer(Void).null).call
     end
 
+    # スタンディング空間での HMD の今の姿勢。初期化できていなければ nil を返す。
+    #
+    # 予測はしない（0 秒先）。描画に使う姿勢ではなく、今どこにあるかを知るために読む。
+    def hmd_pose : DevicePose?
+      return nil unless @opened
+
+      call = Proc(Int32, Float32, LibOpenVR::TrackedDevicePose*, UInt32, Nil).new(
+        @system.value.get_device_to_absolute_tracking_pose, Pointer(Void).null,
+      )
+      # HMD の番号は 0 なので、配列の先頭 1 つだけを受け取れば足りる。
+      pose = LibOpenVR::TrackedDevicePose.new
+      call.call(LibOpenVR::TRACKING_UNIVERSE_STANDING, 0_f32, pointerof(pose), 1_u32)
+
+      DevicePose.new(
+        pose.device_to_absolute_tracking.m,
+        pose.tracking_result,
+        pose.pose_is_valid != 0,
+        pose.device_is_connected != 0,
+      )
+    end
+
     # openvrpaths.vrpath の runtime 配列から openvr_api.dll を探す。
     private def load_library : Bool
       return true unless @library.null?

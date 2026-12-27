@@ -4,6 +4,8 @@ require "./config/models"
 require "./config/repository"
 require "./config/usecase"
 require "./error/usecase"
+require "./height/openvr_repository"
+require "./height/usecase"
 require "./runtime/i18n"
 require "./runtime/logging"
 require "./runtime/paths"
@@ -114,6 +116,7 @@ module KxSleepKeeper
       @update_staged_tag = nil.as(String?)
       # 覚えてある結末がどのチャンネルのものか。今の設定と突き合わせるために持つ。
       @update_last_channel = nil.as(String?)
+      @height = Height::Usecase.new(Height::OpenVRRepository.new(@openvr))
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -229,9 +232,21 @@ module KxSleepKeeper
     # 機能を足したら、その usecase への差し替えをここへ並べる。
     private def apply(root : ::Config::Root) : Nil
       Runtime::Logging.setup(@log_backend, root.log_level)
+      @height.settings = height_settings(root.height)
       # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
       # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
       check_update unless @update.checked?(root.update.channel)
+    end
+
+    # 設定の文字列と秒数を、高さの保護が使う型へ直す。
+    # 値は検証を通っている。知らない動かし方が来た場合は、書き込まないほうへ倒す。
+    private def height_settings(section : ::Config::HeightSection) : Height::Settings
+      Height::Settings.new(
+        Height::Mode.parse?(section.mode) || Height::Mode::Observe,
+        section.settle_seconds.seconds,
+        section.min_correction_m,
+        section.max_correction_m,
+      )
     end
 
     private def start_tray : Bool
@@ -862,6 +877,10 @@ module KxSleepKeeper
         apply_update_now
       in .open_release_page?
         open_release_page
+      in .remember_height?
+        notify_height(@height.remember)
+      in .restore_height?
+        notify_height(@height.restore)
       in .quit?
         @stopping = true
       end
@@ -879,6 +898,31 @@ module KxSleepKeeper
       else
         @errors.notify(Runtime::I18n.t("notify.config_invalid.title"), errors.map(&.to_s).join("\n"))
       end
+    end
+
+    # 高さの手動の操作の結末を知らせる。
+    # 押した人へは必ず返す。黙ると無反応と区別が付かない。
+    private def notify_height(result : Height::ManualResult) : Nil
+      value = {"value" => "%.2f" % result.value.abs}
+      title, body =
+        case result.outcome
+        in .remembered?
+          {"notify.height_remembered.title", "notify.height_remembered.body"}
+        in .restored?
+          direction = result.value > 0 ? "notify.height_restored.body_lowered" : "notify.height_restored.body_raised"
+          {"notify.height_restored.title", direction}
+        in .already_there?
+          {"notify.height_already_there.title", "notify.height_already_there.body"}
+        in .not_tracked?
+          {"notify.height_not_tracked.title", "notify.height_not_tracked.body"}
+        in .nothing_remembered?
+          {"notify.height_nothing_remembered.title", "notify.height_nothing_remembered.body"}
+        in .out_of_range?
+          {"notify.height_out_of_range.title", "notify.height_out_of_range.body"}
+        in .write_failed?
+          {"notify.height_write_failed.title", "notify.height_write_failed.body"}
+        end
+      @errors.notify(Runtime::I18n.t(title), Runtime::I18n.t(body, value))
     end
 
     # 見つけている版のリリースページを開く。
@@ -937,6 +981,7 @@ module KxSleepKeeper
       retry_records if @scheduler.retry_record?
       check_update if @scheduler.check_update?
       @scheduler.step
+      @errors.guard("error.height_poll") { @height.step } if @scheduler.poll_height?
       # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
       # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。
       @tray.close_menu if @scheduler.quit_requested?

@@ -1,4 +1,5 @@
 require "../../src/config/repository"
+require "../../src/height/repository"
 require "../../src/steamvr/repository"
 
 # 外部境界のテスト用実装。
@@ -119,6 +120,59 @@ module Fakes
 
     def acknowledge_quit : Nil
       @acknowledged = true
+    end
+  end
+
+  # SteamVR を持たない Height::Repository 実装。
+  #
+  # 基準位置を書くと、実物と同じように HMD の見える高さも動く。
+  # 書き直した後の確認まで含めて確かめるためである。
+  class HeightRepository < Height::Repository
+    property available : Bool = true
+    property session : Int64 = 1_i64
+    # HMD の実際の高さ。頭が動いたことを真似るときに変える。
+    property head : Height::Position = Height::Position.new(0.0, 1.0, 0.0)
+    property tracking_result : Int32 = Height::HmdSample::RUNNING_OK
+    property pose_valid : Bool = true
+    property connected : Bool = true
+    # スタンディング空間の原点の高さ。プレイスペースがずれたことを真似るときに変える。
+    property floor : Float64 = 0.0
+    # zero_pose が返す値。nil なら floor から作る。異常な値を真似るときに入れる。
+    property zero_pose_override : Height::ZeroPose? = nil
+    property unreadable : Bool = false
+    property fail_write : Bool = false
+    # 書いた値が効かない状況を真似る。ほかのアプリが書き戻す場合にあたる。
+    property ignore_write : Bool = false
+    property writes : Array(Height::ZeroPose) = [] of Height::ZeroPose
+
+    def available? : Bool
+      @available
+    end
+
+    def hmd_sample : Height::HmdSample?
+      position = Height::Position.new(@head.x, @head.y - @floor, @head.z)
+      Height::HmdSample.new(position, @tracking_result, @pose_valid, @connected)
+    end
+
+    def zero_pose : Height::ZeroPose?
+      return nil if @unreadable
+      @zero_pose_override || Height::ZeroPose.identity.raised(@floor)
+    end
+
+    def write_zero_pose(pose : Height::ZeroPose) : Bool
+      return false if @fail_write
+      @writes << pose
+      @floor = pose.translation.y unless @ignore_write
+      true
+    end
+
+    # トラッキングを失った状態にする。
+    def lose : Nil
+      @tracking_result = 201
+    end
+
+    def regain : Nil
+      @tracking_result = Height::HmdSample::RUNNING_OK
     end
   end
 

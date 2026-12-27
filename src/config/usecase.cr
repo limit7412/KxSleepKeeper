@@ -25,6 +25,15 @@ module Config
     LOG_LEVELS      = %w[trace debug info notice warn error fatal none]
     LANGUAGES       = %w[auto ja en]
     UPDATE_CHANNELS = %w[stable test]
+    HEIGHT_MODES    = %w[off observe restore]
+
+    # 高さの保護の数値として受け入れる範囲。
+    #
+    # 待つ秒数の下限は、復帰後の高さを測るのに要る長さである。
+    # ずれの上限を 10 メートルで切るのは、それを超える値を直す場面が部屋の中に無いためである。
+    HEIGHT_SETTLE_SECONDS = 1.0..30.0
+    HEIGHT_MIN_CORRECTION = 0.01..1.0
+    HEIGHT_MAX_CORRECTION = 0.1..10.0
 
     # 検証を通った設定を各 usecase へ流すためのフック。
     # composition root がスナップショットの差し替えを登録する。
@@ -246,7 +255,37 @@ module Config
           "update.channel は #{UPDATE_CHANNELS.join(" / ")} のいずれかで指定する",
         )
       end
+      validate_height(root.height, errors)
       errors
+    end
+
+    private def validate_height(height : HeightSection, errors : Array(ValidationError)) : Nil
+      unless HEIGHT_MODES.includes?(height.mode)
+        errors << ValidationError.new("高さの保護", "height.mode は #{HEIGHT_MODES.join(" / ")} のいずれかで指定する")
+      end
+      unless HEIGHT_SETTLE_SECONDS.includes?(height.settle_seconds)
+        errors << ValidationError.new(
+          "高さの保護",
+          "height.settle_seconds は #{HEIGHT_SETTLE_SECONDS.begin} から #{HEIGHT_SETTLE_SECONDS.end} の間で指定する",
+        )
+      end
+      unless HEIGHT_MIN_CORRECTION.includes?(height.min_correction_m)
+        errors << ValidationError.new(
+          "高さの保護",
+          "height.min_correction_m は #{HEIGHT_MIN_CORRECTION.begin} から #{HEIGHT_MIN_CORRECTION.end} の間で指定する",
+        )
+      end
+      unless HEIGHT_MAX_CORRECTION.includes?(height.max_correction_m)
+        errors << ValidationError.new(
+          "高さの保護",
+          "height.max_correction_m は #{HEIGHT_MAX_CORRECTION.begin} から #{HEIGHT_MAX_CORRECTION.end} の間で指定する",
+        )
+      end
+      # 下限が上限以上だと、直す範囲が空になる。
+      # 動かす設定のまま何も直さない状態を、設定の誤りとして知らせる。
+      unless height.min_correction_m < height.max_correction_m
+        errors << ValidationError.new("高さの保護", "height.min_correction_m は height.max_correction_m より小さくする")
+      end
     end
   end
 end

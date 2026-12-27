@@ -43,6 +43,34 @@ module Config
     end
   end
 
+  # 高さの保護の設定。
+  #
+  # 数値の既定値は、実機の記録で確かめたものではない。
+  class HeightSection
+    include JSON::Serializable
+
+    # 動かし方。"off" は何もしない。"observe" はロストと復帰を記録するだけで、
+    # SteamVR へは何も書かない。"restore" は復帰後に高さがずれていれば書き直す。
+    #
+    # 既定は "observe" にしてある。書き直しは SteamVR の設定として確定するため、
+    # どれだけずれるかを記録で確かめる前に、黙って書く動きを既定にはしない。
+    property mode : String = "observe"
+
+    # 復帰してから高さを測るまでに待つ秒数。
+    # 復帰の直後は、位置がまだ動いていることがある。
+    property settle_seconds : Float64 = 2.0
+
+    # これより小さいずれ（メートル）は直さない。寝返りで頭の高さが変わる程度を見込む。
+    property min_correction_m : Float64 = 0.05
+
+    # これより大きいずれ（メートル）は直さない。
+    # 頭が実際に動いたか、読み取りが異常な値を返したと見る。
+    property max_correction_m : Float64 = 3.0
+
+    def initialize
+    end
+  end
+
   # 設定ファイル全体。
   #
   # 機能ごとの設定は、機能を足すときにセクションとして足す。
@@ -52,6 +80,7 @@ module Config
 
     property steamvr : SteamVRSection = SteamVRSection.new
     property update : UpdateSection = UpdateSection.new
+    property height : HeightSection = HeightSection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"
