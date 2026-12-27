@@ -1,0 +1,15 @@
+name: kx_sleep_keeper
+version: 0.1.0
+description: |
+  VR 睡眠中の足の向きとプレイスペースの高さを保つ Windows 常駐アプリケーション。
+
+authors:
+  - limit7412
+
+targets:
+  kx_sleep_keeper:
+    main: src/main.cr
+
+crystal: ">= 1.22.0"
+
+license: MIT

@@ -1,0 +1,34 @@
+# THIRD-PARTY NOTICES
+
+KxSleepKeeper は次のソフトウェアを静的リンクまたはコード同梱の形で利用している。
+各ライセンスの全文は、それぞれのリポジトリに収録されているものを参照する。
+
+## Crystal
+
+- ライセンス: Apache License 2.0
+- https://github.com/crystal-lang/crystal
+
+Crystal のランタイムと標準ライブラリを含む。
+Crystal 自体が同梱する Boehm GC（MIT 系のライセンス）と PCRE2（BSD ライセンス）を併せて含む。
+
+## OpenVR SDK
+
+- ライセンス: BSD 3-Clause License
+- https://github.com/ValveSoftware/openvr
+
+openvr_api.dll 自体は同梱しない。
+SteamVR がインストールしたものを実行時にロードして呼び出す。
+KxSleepKeeper は OpenVR のヘッダに記述された関数テーブルの構造と定数を写したコードを含むため、
+その部分について BSD 3-Clause License の表記を掲げる。
+
+## KxNotifyUtils
+
+- ライセンス: MIT License
+- https://github.com/limit7412/KxNotifyUtils
+
+常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、ビルドとリリースの手順）を移植している。
+
+## KxSleepKeeper
+
+- ライセンス: MIT License
+- https://github.com/limit7412/KxSleepKeeper

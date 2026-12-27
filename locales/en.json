@@ -1,0 +1,21 @@
+{
+  "tray.menu.open_config": "Open config file",
+  "tray.menu.reload_config": "Reload config",
+  "tray.menu.register_steamvr": "Register SteamVR auto-launch",
+  "tray.menu.unregister_steamvr": "Unregister SteamVR auto-launch",
+  "tray.menu.open_logs": "Open log folder",
+  "tray.menu.quit": "Quit",
+  "tray.tip.steamvr_connected": "Connected to SteamVR",
+  "tray.tip.steamvr_disconnected": "Not connected to SteamVR",
+  "error.steamvr_start": "Initializing SteamVR",
+  "error.steamvr_poll": "Checking SteamVR events",
+  "error.steamvr_register": "Registering with SteamVR",
+  "error.steamvr_unregister": "Unregistering from SteamVR",
+  "error.tray_action": "Handling a tray action",
+  "error.tray_pump": "Processing tray messages",
+  "notify.config_invalid.title": "Could not read the config",
+  "notify.config_reloaded.title": "Config reloaded",
+  "notify.config_reloaded.body": "The edited config has been applied.",
+  "notify.steamvr_unregister_partial.title": "SteamVR unregistration stopped partway",
+  "notify.steamvr_unregister_partial.body": "Auto-launch has been disabled, but removing the vrmanifest registration failed, so the app is still registered on the SteamVR side."
+}
