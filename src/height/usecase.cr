@@ -160,13 +160,31 @@ module Height
       return ManualResult.new(ManualOutcome::NotTracked) unless sample
 
       delta = sample.position.y - target
-      return ManualResult.new(ManualOutcome::AlreadyThere) if delta.abs < MANUAL_EPSILON
+      if delta.abs < MANUAL_EPSILON
+        settle_manually
+        return ManualResult.new(ManualOutcome::AlreadyThere)
+      end
       return ManualResult.new(ManualOutcome::OutOfRange, delta) if delta.abs > @settings.max_correction
       return ManualResult.new(ManualOutcome::WriteFailed, delta) unless shift(delta)
 
       # 書き直す前の位置は窓に残さない。残すと、次のロスト前の位置に古い高さが混ざる。
       @window.clear
+      settle_manually
       ManualResult.new(ManualOutcome::Restored, delta)
+    end
+
+    # 手動で高さを決めたら、復帰後の自動の判定を打ち切る。
+    #
+    # 落ち着くのを待っている間に手動で戻した場合、判定を残すと、
+    # ロスト前の高さとの差を見つけて、利用者が選んだ高さを書き直してしまう。
+    private def settle_manually : Nil
+      return unless @phase.settling?
+
+      @phase = Phase::Tracking
+      @baseline = nil
+      @recovered_at = nil
+      @attempts = 0
+      Log.info { "手動で高さを決めたため、復帰後の自動の判定を打ち切る" }
     end
 
     private def reset : Nil
