@@ -56,4 +56,16 @@ describe Runtime::Scheduler do
       scheduler.retry_record?(later).should be_false
     end
   end
+
+  describe "#check_update?" do
+    it "間隔が空くたびに 1 回だけ真を返す" do
+      scheduler, _ = build
+      now = Time.instant
+
+      scheduler.check_update?(now).should be_false
+      later = now + Runtime::Scheduler::UPDATE_CHECK_INTERVAL + 1.second
+      scheduler.check_update?(later).should be_true
+      scheduler.check_update?(later).should be_false
+    end
+  end
 end

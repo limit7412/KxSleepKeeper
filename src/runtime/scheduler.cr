@@ -9,6 +9,8 @@ module Runtime
     OPENVR_RETRY_INTERVAL = 60.seconds
     # SteamVR の終了イベントを確認する間隔。
     QUIT_POLL_INTERVAL = 1.second
+    # 更新を確認する間隔。起動時の 1 回目は composition root が行う。
+    UPDATE_CHECK_INTERVAL = 24.hours
     # 設定へ書けなかった記録を書き直す間隔。
     RECORD_RETRY_INTERVAL = 60.seconds
 
@@ -17,6 +19,7 @@ module Runtime
     def initialize(@steamvr : SteamVR::Usecase, @errors : Error::Usecase)
       @next_retry = Time.instant + OPENVR_RETRY_INTERVAL
       @next_quit_poll = Time.instant
+      @next_update_check = Time.instant + UPDATE_CHECK_INTERVAL
       @next_record_retry = Time.instant + RECORD_RETRY_INTERVAL
     end
 
@@ -39,6 +42,14 @@ module Runtime
     def retry_openvr?(now : Time::Instant = Time.instant) : Bool
       return false if now < @next_retry
       @next_retry = now + OPENVR_RETRY_INTERVAL
+      true
+    end
+
+    # 更新を確認すべき時刻になったかを返す。
+    # 確認そのものは composition root が行う。
+    def check_update?(now : Time::Instant = Time.instant) : Bool
+      return false if now < @next_update_check
+      @next_update_check = now + UPDATE_CHECK_INTERVAL
       true
     end
 

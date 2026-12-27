@@ -52,6 +52,8 @@ module Runtime
 
     ERROR_ALREADY_EXISTS = 183_u32
 
+    WAIT_OBJECT_0 = 0_u32
+
     struct Point
       x : Int32
       y : Int32
@@ -103,6 +105,12 @@ module Runtime
 
     fun get_module_handle_w = GetModuleHandleW(module_name : UInt16*) : Handle
     fun create_mutex_w = CreateMutexW(attributes : Void*, initial_owner : Int32, name : UInt16*) : Handle
+    fun create_event_w = CreateEventW(
+      attributes : Void*, manual_reset : Int32, initial_state : Int32, name : UInt16*,
+    ) : Handle
+    fun set_event = SetEvent(handle : Handle) : Int32
+    fun reset_event = ResetEvent(handle : Handle) : Int32
+    fun wait_for_single_object = WaitForSingleObject(handle : Handle, milliseconds : UInt32) : UInt32
     fun close_handle = CloseHandle(handle : Handle) : Int32
     # タスクバーの再作成を知るためのブロードキャストメッセージ ID を得る。
     fun register_window_message_w = RegisterWindowMessageW(name : UInt16*) : UInt32
@@ -163,7 +171,10 @@ module Runtime
       return false if handle.null?
 
       # 既にあるミューテックスを開いた場合、こちらのハンドルもそれを生かし続ける。
-      # 抑止に掛かった側は、終わるまで持ち続けずにここで手放す。
+      # 抑止に掛かった側が終わるまで持っていると、その間は
+      # 常駐している側がハンドルを手放しても、ミューテックスは残ったままになる。
+      # 置き換えて起動した新しいプロセスが「既に起動している」と判断して終わり、
+      # 渡した側も起動できたつもりで終わるため、どちらも残らない。
       if LibWin32.get_last_error == LibWin32::ERROR_ALREADY_EXISTS
         LibWin32.close_handle(handle)
         return false
@@ -173,10 +184,65 @@ module Runtime
       true
     end
 
-    # NUL で終わる UTF-16 の列へ変換する。
+    # 多重起動の抑止を解く。
     #
-    # String#to_utf16 が返すスライスは、大きさに終端を含まないが、
-    # その直後に NUL を 1 つ置いてある。to_unsafe で渡せば LPCWSTR として読める。
+    # 置き換えて新しい exe を起動するときに使う。
+    # 握ったまま起動すると、新しい側が「既に起動している」と判断して終わってしまう。
+    # 解いた後に起動が失敗した場合は取り直せるよう、握っていたかどうかを返す。
+    def self.release_single_instance : Bool
+      handle = @@single_instance
+      return false unless handle
+
+      @@single_instance = nil
+      LibWin32.close_handle(handle)
+      true
+    end
+
+    # 置き換えた側が常駐へ入ったことを伝える名前付きイベントを用意する。
+    #
+    # 起動より前に作る。子が知らせた後に作ると、その SetEvent を取り落とし、
+    # 常駐へ入っているのに期限まで待つことになる。
+    #
+    # 手動リセットにする。自動リセットだと、待ち始める前に来た知らせを
+    # 最初に見に行った 1 回で消費してしまい、以降は非シグナルに戻る。
+    #
+    # 同じ名前のイベントが前の置き換えから残っている場合に備えて、作った後に落としておく。
+    # シグナルのまま渡されると、子を起動する前から「常駐へ入った」と読めてしまう。
+    def self.create_ready_event(name : String) : LibWin32::Handle?
+      handle = LibWin32.create_event_w(Pointer(Void).null, 1, 0, utf16(name).to_unsafe)
+      return nil if handle.null?
+
+      LibWin32.reset_event(handle)
+      handle
+    end
+
+    # 今シグナルになっているかだけを見る。
+    #
+    # 期限を渡して OS の中で待つことはしない。WaitForSingleObject はスレッドを止めるため、
+    # 待っている間は他のファイバが進まず、更新の確認や取得まで止まる。
+    # 呼ぶ側が Crystal の sleep を挟んで見に来る。
+    def self.event_signaled?(handle : LibWin32::Handle) : Bool
+      LibWin32.wait_for_single_object(handle, 0) == LibWin32::WAIT_OBJECT_0
+    end
+
+    def self.close_event(handle : LibWin32::Handle) : Nil
+      LibWin32.close_handle(handle)
+    end
+
+    # 常駐へ入ったことを、置き換えて起動した側へ伝える。
+    #
+    # 渡された側かどうかは見ずに、常駐へ入るたびに知らせる。
+    # 待っている親がいなければ、その場で作ったイベントを立てて閉じるだけで終わる。
+    # 引数で渡された場合だけ知らせる形にすると、起動の経路を数えることになり、
+    # 数え漏らしたほうが黙って期限まで待たされる。
+    def self.signal_ready(name : String) : Nil
+      handle = LibWin32.create_event_w(Pointer(Void).null, 1, 0, utf16(name).to_unsafe)
+      return if handle.null?
+
+      LibWin32.set_event(handle)
+      LibWin32.close_handle(handle)
+    end
+
     def self.utf16(value : String) : Slice(UInt16)
       value.to_utf16
     end
