@@ -74,10 +74,22 @@ class FakeContext : public vr::IVRDriverContext {
     if (std::strcmp(version, "IVRServerDriverHost_006") == 0) return static_cast<vr::IVRServerDriverHost*>(&host);
     if (std::strcmp(version, "IVRServerDriverHost_005") == 0) return static_cast<vr::IVRServerDriverHost*>(&host);
     if (std::strcmp(version, vr::IVRDriverLog_Version) == 0) return static_cast<vr::IVRDriverLog*>(&log);
+    // OpenVR のヘッダの初期化（InitServer）は、設定、プロパティ、ドライバの管理、リソースの
+    // 各インターフェースが取れなければ失敗を返す。vrserver はこれらを必ず返す。
+    // ドライバはどれも呼ばないので、呼べない中身の、空でないポインタだけを返す。
+    if (std::strcmp(version, vr::IVRSettings_Version) == 0 || std::strcmp(version, vr::IVRProperties_Version) == 0 ||
+        std::strcmp(version, vr::IVRDriverManager_Version) == 0 ||
+        std::strcmp(version, vr::IVRResources_Version) == 0) {
+      return &unused;
+    }
     if (error != nullptr) *error = vr::VRInitError_Init_InterfaceNotFound;
     return nullptr;
   }
   vr::DriverHandle_t GetDriverHandle() override { return 0; }
+
+ private:
+  // 呼ばれないインターフェースの代わりに返す場所。
+  void* unused[4] = {};
 };
 
 // ほかのドライバが姿勢を送る呼び出しの代わり。
