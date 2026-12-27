@@ -1,6 +1,6 @@
 name: KxSleepKeeper をビルドする
 description: >
-  本体をビルドし、作業ディレクトリへ KxSleepKeeper.exe を作る。
+  本体とドライバをビルドし、作業ディレクトリへ KxSleepKeeper.exe と driver-dist/ を作る。
   CI とリリースとプレリリースで同じ手順を使うため、複合アクションに切り出してある。
 
 inputs:
@@ -41,6 +41,44 @@ runs:
       env:
         INPUT_VERSION: ${{ inputs.version }}
       run: ./scripts/build.ps1 -Version "$env:INPUT_VERSION"
+
+    - name: ドライバをビルドして検査する
+      # 足の向きの固定に使う SteamVR ドライバ。手順は scripts/build-driver.ps1 が持つ。
+      # ビルドした DLL を vrserver の代わりの実行ファイルへ読み込み、姿勢の差し替えとパイプを確かめる。
+      shell: pwsh
+      run: ./scripts/build-driver.ps1
+
+    - name: ドライバが単体で読み込めることを確かめる
+      # ドライバは vrserver.exe のプロセスへ読み込まれる。
+      # Visual C++ のランタイムの DLL に依存していると、再頒布可能パッケージを
+      # 入れていない PC では読み込めず、SteamVR のログに出るだけで利用者には何も見えない。
+      shell: pwsh
+      run: |
+        $dll = "driver-dist/kxsleepkeeper/bin/win64/driver_kxsleepkeeper.dll"
+        $dependents = dumpbin /nologo /dependents $dll
+        if ($LASTEXITCODE -ne 0) { throw "dumpbin が終了コード $LASTEXITCODE で失敗した" }
+
+        $imports = $dependents |
+          Select-String -Pattern '^\s{4}(\S+\.dll)$' |
+          ForEach-Object { $_.Matches[0].Groups[1].Value }
+        if (-not $imports) {
+          $dependents | Write-Host
+          throw "dumpbin の出力から依存 DLL を読み取れなかった"
+        }
+
+        Write-Host "ドライバがインポートしている DLL:"
+        $imports | Sort-Object | ForEach-Object { Write-Host "  $_" }
+
+        $runtime = $imports | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)' }
+        if ($runtime) {
+          throw "ドライバが C++ ランタイムの DLL に依存している: $($runtime -join ', ')"
+        }
+
+        $exports = dumpbin /nologo /exports $dll
+        if ($LASTEXITCODE -ne 0) { throw "dumpbin が終了コード $LASTEXITCODE で失敗した" }
+        if (-not ($exports | Select-String -Pattern '\bHmdDriverFactory\b')) {
+          throw "ドライバが HmdDriverFactory を公開していない。SteamVR はこの名前で入口を探す"
+        }
 
     - name: exe が単体で動くことを確かめる
       # exe は 1 ファイルで動かす。同梱する DLL は無い。

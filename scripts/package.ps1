@@ -1,5 +1,8 @@
 # ビルド済みの KxSleepKeeper.exe を配布用の zip にまとめる。
 #
+# 足の向きの固定に使う SteamVR ドライバも、この zip で配る。
+# ドライバは SteamVR へ登録するフォルダの形をしており、exe 1 ファイルでは配れない。
+#
 # exe は 1 ファイルで動くが、単体ではライセンスの表記を持たない。
 # MIT License と依存するソフトウェアのライセンスは、複製に表記を添えることを求める。
 # そのため、exe と表記をまとめた zip を配布物として作る。
@@ -7,6 +10,7 @@
 #
 # 前提:
 #   - 作業ディレクトリの直下に scripts/build.ps1 で作った exe があること
+#   - driver-dist/ に scripts/build-driver.ps1 で作ったドライバがあること
 #
 # 使い方:
 #   pwsh scripts/package.ps1                KxSleepKeeper-dev.zip を作る
@@ -18,7 +22,9 @@
 param(
   # zip の名前に入れるバージョン。空なら dev とする。
   [string]$Version = "",
-  [string]$Executable = "KxSleepKeeper.exe"
+  [string]$Executable = "KxSleepKeeper.exe",
+  # scripts/build-driver.ps1 が並べたドライバのフォルダ。
+  [string]$Driver = "driver-dist/kxsleepkeeper"
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,10 +48,18 @@ $folder = "KxSleepKeeper"
 # LICENSE は拡張子を付けて入れる。拡張子が無いと、Windows ではダブルクリックで開けない。
 #
 # README.md は入れない。docs/ への相対リンクが zip の中では切れるためである。
+#
+# ドライバは SteamVR が前提にする並びのまま入れる。利用者は展開したフォルダを
+# install-driver.ps1 で SteamVR へ登録する。
+# ドライバは OpenVR SDK のヘッダを取り込んでビルドしているので、そのライセンスの全文を添える。
 $entries = [ordered]@{
-  "KxSleepKeeper.exe"      = $Executable
-  "LICENSE.txt"            = "LICENSE"
-  "THIRD-PARTY-NOTICES.md" = "THIRD-PARTY-NOTICES.md"
+  "KxSleepKeeper.exe"                                     = $Executable
+  "LICENSE.txt"                                           = "LICENSE"
+  "THIRD-PARTY-NOTICES.md"                                = "THIRD-PARTY-NOTICES.md"
+  "install-driver.ps1"                                    = "scripts/install-driver.ps1"
+  "driver/OPENVR-LICENSE.txt"                             = "driver/third_party/openvr/LICENSE"
+  "driver/kxsleepkeeper/driver.vrdrivermanifest"          = "$Driver/driver.vrdrivermanifest"
+  "driver/kxsleepkeeper/bin/win64/driver_kxsleepkeeper.dll" = "$Driver/bin/win64/driver_kxsleepkeeper.dll"
 }
 
 foreach ($source in $entries.Values) {

@@ -1,5 +1,8 @@
 require "log"
 
+require "./anchor/openvr_directory"
+require "./anchor/pipe_link"
+require "./anchor/usecase"
 require "./config/models"
 require "./config/repository"
 require "./config/usecase"
@@ -8,6 +11,10 @@ require "./dashboard/usecase"
 require "./error/usecase"
 require "./height/openvr_repository"
 require "./height/usecase"
+require "./input/openvr_repository"
+require "./input/usecase"
+require "./marker/openvr_repository"
+require "./marker/usecase"
 require "./oyasumivr/models"
 require "./oyasumivr/repository"
 require "./runtime/i18n"
@@ -138,6 +145,17 @@ module KxSleepKeeper
       @height_notice = ""
       # 例外でタブを止めたか。止めた後は、設定を読み直しても作り直さない。
       @dashboard_failed = false
+      # 足の向きの固定。姿勢を書き換えるのは SteamVR に入れたドライバで、ここは指示を出す。
+      @anchor = Anchor::Usecase.new(Anchor::PipeLink.new, Anchor::OpenVRDirectory.new(@openvr))
+      # 睡眠モードを読めていない間は固定しない。寝ていないのに体の向きが固まるほうが害が大きい。
+      @anchor.sleeping = -> { @oyasumivr.enabled? && @oyasumivr.state.asleep? }
+      @anchor.on_event = ->(event : Anchor::Event) { on_anchor_event(event) }
+      input = Input::OpenVRRepository.new(@openvr)
+      @long_press = Input::LongPress.new(input)
+      @haptics = Input::Haptics.new(input)
+      @marker = Marker::Usecase.new(Marker::OpenVRRepository.new(@openvr))
+      # 矢印を出す長さ。0 なら出さない。
+      @marker_duration = Time::Span.zero
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -255,6 +273,10 @@ module KxSleepKeeper
       Runtime::Logging.setup(@log_backend, root.log_level)
       @height.settings = height_settings(root.height)
       @oyasumivr.configure(root.sleep.oyasumivr.enabled, root.sleep.oyasumivr.poll_interval_s.seconds)
+      @anchor.settings = anchor_settings(root.anchor)
+      @marker_duration = root.anchor.marker_seconds.seconds
+      @long_press.settings = long_press_settings(root.input.long_press)
+      @haptics.enabled = root.input.long_press.haptics
       sync_dashboard(root)
       # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
       # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
@@ -269,6 +291,29 @@ module KxSleepKeeper
         section.settle_seconds.seconds,
         section.min_correction_m,
         section.max_correction_m,
+      )
+    end
+
+    # 値は検証を通っている。知らない方式が来た場合は、元の推定を残すほうへ倒す。
+    private def anchor_settings(section : ::Config::AnchorSection) : Anchor::Settings
+      Anchor::Settings.new(
+        section.enabled,
+        section.mode == "freeze" ? Anchor::Mode::Freeze : Anchor::Mode::Direction,
+        section.follow_sleep,
+        section.tracking_system,
+      )
+    end
+
+    # 知らないボタンや手が来た場合は、長押しを読まない。意図しないボタンで切り替わるよりよい。
+    private def long_press_settings(section : ::Config::LongPressSection) : Input::Settings
+      button = Input::BUTTONS[section.button]?
+      hands = Input::Hands.parse?(section.hands)
+      Input::Settings.new(
+        section.enabled && !button.nil? && !hands.nil?,
+        button || 0,
+        hands || Input::Hands::Both,
+        section.hold_seconds.seconds,
+        section.haptics,
       )
     end
 
@@ -904,6 +949,10 @@ module KxSleepKeeper
         notify_height(@height.remember)
       in .restore_height?
         notify_height(@height.restore)
+      in .toggle_anchor?
+        @anchor.toggle
+      in .re_anchor?
+        @anchor.anchor
       in .quit?
         @stopping = true
       end
@@ -967,6 +1016,73 @@ module KxSleepKeeper
       @errors.notify(title_text, body_text)
     end
 
+    # 足の向きの固定の結末を知らせる。
+    #
+    # 知らせ方は 3 つある。振動は寝た姿勢のまま分かり、タブの 1 行は HMD を被ったまま読める。
+    # バルーンは HMD を外しているときのためのもので、利用者が自分で操作したときだけ出す。
+    private def on_anchor_event(event : Anchor::Event) : Nil
+      outcome = event.outcome
+      case
+      when outcome.anchored?
+        @haptics.play(Input::PATTERN_ANCHORED)
+        show_marker(event.targets)
+      when outcome.released?
+        @haptics.play(Input::PATTERN_RELEASED) unless event.reason.shutdown?
+        @marker.hide
+      else
+        @haptics.play(Input::PATTERN_FAILED)
+      end
+
+      title = Runtime::I18n.t(outcome.success? || outcome.not_anchored? ? "notify.anchor.title_ok" : "notify.anchor.title_failed")
+      body = anchor_message(event)
+      @height_notice = "#{Time.local.to_s("%H:%M")} #{title}: #{body}"
+      update_tray_state
+      @errors.notify(title, body) if event.reason.manual?
+    end
+
+    private def anchor_message(event : Anchor::Event) : String
+      key =
+        case event.outcome
+        in .anchored?            then "notify.anchor.anchored"
+        in .released?            then event.reason.driver? ? "notify.anchor.released_by_driver" : "notify.anchor.released"
+        in .not_anchored?        then "notify.anchor.not_anchored"
+        in .disabled?            then "notify.anchor.disabled"
+        in .not_connected?       then "notify.anchor.not_connected"
+        in .driver_missing?      then "notify.anchor.driver_missing"
+        in .driver_incompatible? then "notify.anchor.driver_incompatible"
+        in .hook_missing?        then "notify.anchor.hook_missing"
+        in .no_trackers?         then "notify.anchor.no_trackers"
+        in .no_head?             then "notify.anchor.no_head"
+        in .no_hips?             then "notify.anchor.no_hips"
+        in .rejected?            then "notify.anchor.rejected"
+        end
+      mode = Runtime::I18n.t(event.mode.direction? ? "anchor.mode.direction" : "anchor.mode.freeze")
+      Runtime::I18n.t(key, {"mode" => mode, "system" => @config.current.anchor.tracking_system})
+    end
+
+    # 固定した向きを示す矢印を足元へ出す。出せなくても固定は働くので、失敗は握る。
+    private def show_marker(targets : Array(Anchor::Target)) : Nil
+      @errors.guard("error.marker") do
+        hips = targets.select(&.role.hips?).map(&.index)
+        feet = targets.select(&.role.foot?).map(&.index)
+        @marker.show(hips, feet, @marker_duration)
+      end
+    end
+
+    # 足の向きの固定に関わる 1 拍。
+    #
+    # 長押しと振動は主ループの 1 拍ごとに見る。振動は数ミリ秒おきに鳴らし続ける必要がある。
+    # ドライバへの問い合わせは usecase の側が 1 秒ごとに間引く。
+    private def step_anchor : Nil
+      @errors.guard("error.long_press") do
+        @anchor.toggle if @openvr.opened? && @long_press.step
+        @haptics.step
+      end
+      @errors.guard("error.anchor") { @anchor.step }
+      @errors.guard("error.marker") { @marker.step }
+      @tray.anchored = @anchor.anchored?
+    end
+
     # ダッシュボードのタブを、設定の有効と無効に合わせる。
     private def sync_dashboard(root : ::Config::Root) : Nil
       if root.dashboard.enabled
@@ -1024,7 +1140,16 @@ module KxSleepKeeper
         oyasumivr: @oyasumivr.status,
         notice: @height_notice,
         history: @height.history,
+        anchor: anchor_state,
       )
+    end
+
+    private def anchor_state : Dashboard::AnchorState?
+      return nil unless @anchor.settings.enabled
+
+      status = @anchor.status
+      correction = status ? status.stage1.correction + status.stage2.correction : 0.0
+      Dashboard::AnchorState.new(@anchor.link, @anchor.anchored?, @anchor.settings.mode, correction * 180.0 / Math::PI)
     end
 
     # ダッシュボードのタブを 1 拍進め、押された操作を行う。
@@ -1036,6 +1161,7 @@ module KxSleepKeeper
         case @dashboard_actions.shift
         when Dashboard::Presenter::ACTION_REMEMBER then handle(Runtime::Tray::Command::RememberHeight)
         when Dashboard::Presenter::ACTION_RESTORE  then handle(Runtime::Tray::Command::RestoreHeight)
+        when Dashboard::Presenter::ACTION_ANCHOR   then handle(Runtime::Tray::Command::ToggleAnchor)
         end
       end
     rescue exception
@@ -1068,6 +1194,7 @@ module KxSleepKeeper
     private def update_tray_state : Nil
       @tray.steamvr_available = @openvr.opened?
       @tray.steamvr_registered = @steamvr.registered?
+      @tray.anchored = @anchor.anchored?
       @tray.update_state = update_progress
       @tray.release_page_available = !@update.available(@config.current.update.channel).nil?
     end
@@ -1104,6 +1231,7 @@ module KxSleepKeeper
       @oyasumivr.tick
       log_oyasumivr_status
       @errors.guard("error.height_poll") { @height.step } if @scheduler.poll_height?
+      step_anchor
       step_dashboard
       # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
       # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。
@@ -1153,6 +1281,9 @@ module KxSleepKeeper
     private def shutdown : Nil
       Log.info { "KxSleepKeeper を終了する" }
       flush_records
+      # 固定を解いてから終える。解かないと、ドライバが自分で解くまでの 10 秒、外す手段が無い。
+      @anchor.shutdown rescue nil
+      @marker.hide rescue nil
       @tray.stop rescue nil
       # タブは OpenVR の接続を借りているので、接続を閉じる前に片付ける。
       @dashboard.try(&.stop) rescue nil

@@ -107,6 +107,68 @@ module Config
     end
   end
 
+  # 足の向きのアンカーの設定。
+  #
+  # 姿勢を書き換えるのは SteamVR に入れるドライバである。
+  # ドライバを入れていなければ、ここを有効にしていても何も起きない。
+  class AnchorSection
+    include JSON::Serializable
+
+    property enabled : Bool = true
+
+    # 固定の方式。"direction" は向きだけを固定し、位置と姿勢は元の推定に従う。
+    # "freeze" は固定した時点の姿勢をそのまま保つ。
+    property mode : String = "direction"
+
+    # OyasumiVR の睡眠モードに入ったら自動で固定し、抜けたら解除するか。
+    # sleep.oyasumivr.enabled が真のときだけ働く。
+    property follow_sleep : Bool = true
+
+    # 対象にする機器のトラッキングシステムの名前。
+    property tracking_system : String = "standable"
+
+    # 固定したときに足元へ矢印を出す秒数。0 にすると出さない。
+    property marker_seconds : Float64 = 5.0
+
+    def initialize
+    end
+  end
+
+  # ボタンの長押しの設定。
+  #
+  # 既定のボタンは、実機で確かめたものではない。
+  class LongPressSection
+    include JSON::Serializable
+
+    property enabled : Bool = true
+
+    # 見るボタン。"system" / "application_menu" / "grip" / "a" / "touchpad" / "trigger" のいずれか。
+    property button : String = "a"
+
+    # どの手で押すか。"left" / "right" / "either" / "both" のいずれか。
+    # 既定は両手の同時押しにしてある。寝ている間に片手が偶然押し続ける場合を除くためである。
+    property hands : String = "both"
+
+    # 押し続ける秒数。
+    property hold_seconds : Float64 = 2.0
+
+    # 結果を振動で返すか。
+    property haptics : Bool = true
+
+    def initialize
+    end
+  end
+
+  # コントローラーの入力の設定。
+  class InputSection
+    include JSON::Serializable
+
+    property long_press : LongPressSection = LongPressSection.new
+
+    def initialize
+    end
+  end
+
   # 設定ファイル全体。
   #
   # 機能ごとの設定は、機能を足すときにセクションとして足す。
@@ -119,6 +181,8 @@ module Config
     property height : HeightSection = HeightSection.new
     property sleep : SleepSection = SleepSection.new
     property dashboard : DashboardSection = DashboardSection.new
+    property anchor : AnchorSection = AnchorSection.new
+    property input : InputSection = InputSection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"

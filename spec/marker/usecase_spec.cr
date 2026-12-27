@@ -1,0 +1,150 @@
+require "../spec_helper"
+require "../../src/marker/usecase"
+
+private class FakeMarker < Marker::Repository
+  property body : Marker::Body
+  property? accept : Bool = true
+  getter shown = [] of Marker::Placement
+  getter alphas = [] of Float64
+  getter hidden = 0
+  getter asked = [] of {Array(Int32), Array(Int32)}
+
+  def initialize(@body)
+  end
+
+  def body(hips : Array(Int32), feet : Array(Int32)) : Marker::Body
+    @asked << {hips, feet}
+    @body
+  end
+
+  def show(pixels : Bytes, width : Int32, height : Int32, placement : Marker::Placement) : Bool
+    return false unless accept?
+    @shown << placement
+    true
+  end
+
+  def fade(alpha : Float64) : Nil
+    @alphas << alpha
+  end
+
+  def hide : Nil
+    @hidden += 1
+  end
+end
+
+private def lying : Marker::Body
+  Marker::Body.new(
+    Marker::Point.new(0.0, 0.5, 0.0),
+    Marker::Point.new(0.0, 0.45, 0.7),
+    Marker::Point.new(0.0, 0.4, 1.6),
+  )
+end
+
+describe Marker::Image do
+  it "画像の大きさぶんの RGBA を返す" do
+    pixels = Marker::Image.arrow
+    pixels.size.should eq Marker::Image::WIDTH * Marker::Image::HEIGHT * 4
+  end
+
+  it "矢印の軸は濃く、板の中は薄く、板の外は透明である" do
+    pixels = Marker::Image.arrow
+    alpha = ->(x : Int32, y : Int32) { pixels[(y * Marker::Image::WIDTH + x) * 4 + 3] }
+
+    alpha.call(64, 200).should be > 230_u8
+    alpha.call(24, 200).should be_close(64, 3)
+    alpha.call(0, 0).should eq 0_u8
+    alpha.call(127, 383).should eq 0_u8
+  end
+
+  it "矢印の先が画像の上にある" do
+    pixels = Marker::Image.arrow
+    alpha = ->(x : Int32, y : Int32) { pixels[(y * Marker::Image::WIDTH + x) * 4 + 3] }
+
+    # 先の近くでは軸の左右に矢じりがあり、根元の近くには無い。
+    alpha.call(48, 80).should be > 230_u8
+    alpha.call(48, 300).should be < 80_u8
+  end
+end
+
+describe Marker::Usecase do
+  describe ".place" do
+    it "腰から足への向きへ、体の少し下に板を置く" do
+      placement = Marker::Usecase.place(lying).not_nil!
+      m = placement.matrix
+
+      # 板の上の向き（2 列目）が +Z、表（3 列目）が真上を向く。
+      {m[1], m[5], m[9]}.should eq({0_f32, 0_f32, 1_f32})
+      {m[2], m[6], m[10]}.should eq({0_f32, 1_f32, 0_f32})
+      # 右手系になるように、右の向き（1 列目）は -X になる。
+      {m[0], m[4], m[8]}.should eq({-1_f32, 0_f32, 0_f32})
+
+      # 腰と足のあいだに置く。長さは腰から足までの 0.9 m。
+      m[3].should be_close(0.0, 1e-6)
+      m[11].should be_close(0.7 + 0.45, 1e-6)
+      m[7].should be_close(0.4 - Marker::Usecase::DROP, 1e-6)
+      placement.width_m.should be_close(0.3, 1e-6)
+    end
+
+    it "斜めに寝ていれば、その向きへ回す" do
+      body = Marker::Body.new(nil, Marker::Point.new(1.0, 0.4, 1.0), Marker::Point.new(2.0, 0.4, 1.0))
+      m = Marker::Usecase.place(body).not_nil!.matrix
+      {m[1], m[5], m[9]}.should eq({1_f32, 0_f32, 0_f32})
+      {m[0], m[4], m[8]}.should eq({0_f32, 0_f32, 1_f32})
+    end
+
+    it "足が無ければ、頭から腰への向きを使う" do
+      body = Marker::Body.new(Marker::Point.new(0.0, 0.5, 0.0), Marker::Point.new(0.7, 0.45, 0.0), nil)
+      placement = Marker::Usecase.place(body).not_nil!
+      placement.matrix[1].should eq 1_f32
+      placement.matrix[3].should be_close(0.7 + 0.45, 1e-6)
+    end
+
+    it "腰が無いか、向きが定まらなければ置かない" do
+      Marker::Usecase.place(Marker::Body.new(Marker::Point.new(0.0, 0.5, 0.0), nil, Marker::Point.new(0.0, 0.4, 1.6))).should be_nil
+      # 立っていて、腰の真下に足がある。
+      standing = Marker::Body.new(
+        Marker::Point.new(0.0, 1.6, 0.0), Marker::Point.new(0.0, 1.0, 0.0), Marker::Point.new(0.05, 0.1, 0.0))
+      Marker::Usecase.place(standing).should be_nil
+    end
+  end
+
+  it "出してから設定の秒数で消し、最後の 1 秒で薄くする" do
+    repository = FakeMarker.new(lying)
+    marker = Marker::Usecase.new(repository)
+    start = Time.instant
+
+    marker.show([5], [6, 7], 5.seconds, start).should be_true
+    repository.asked.should eq [{[5], [6, 7]}]
+    repository.shown.size.should eq 1
+    marker.visible?.should be_true
+
+    marker.step(start + 3.seconds)
+    repository.alphas.should eq [1.0]
+
+    marker.step(start + 4.5.seconds)
+    repository.alphas.last.should be_close(0.5, 1e-6)
+
+    marker.step(start + 5.seconds)
+    repository.hidden.should eq 1
+    marker.visible?.should be_false
+  end
+
+  it "秒数が 0 なら出さない" do
+    repository = FakeMarker.new(lying)
+    marker = Marker::Usecase.new(repository)
+
+    marker.show([5], [6], Time::Span.zero).should be_false
+    repository.shown.should be_empty
+  end
+
+  it "出せなかったら、消す処理もしない" do
+    repository = FakeMarker.new(lying)
+    repository.accept = false
+    marker = Marker::Usecase.new(repository)
+    start = Time.instant
+
+    marker.show([5], [6], 5.seconds, start).should be_false
+    marker.step(start + 10.seconds)
+    repository.hidden.should eq 0
+  end
+end

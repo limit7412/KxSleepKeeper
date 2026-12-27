@@ -26,12 +26,19 @@ module Config
     LANGUAGES       = %w[auto ja en]
     UPDATE_CHANNELS = %w[stable test]
     HEIGHT_MODES    = %w[off observe restore]
+    ANCHOR_MODES    = %w[direction freeze]
+    INPUT_BUTTONS   = %w[system application_menu grip a touchpad trigger]
+    INPUT_HANDS     = %w[left right either both]
 
     # 高さの保護の数値として受け入れる範囲。
     #
     # 待つ秒数の下限は、復帰後の高さを測るのに要る長さである。
     # ずれの上限を 10 メートルで切るのは、それを超える値を直す場面が部屋の中に無いためである。
     HEIGHT_SETTLE_SECONDS = 1.0..30.0
+    # 矢印を出す秒数。0 は出さないことを表す。
+    ANCHOR_MARKER_SECONDS = 0.0..60.0
+    # 長押しの秒数。短すぎると、持ち直しただけで切り替わる。
+    INPUT_HOLD_SECONDS    = 0.5..10.0
     HEIGHT_MIN_CORRECTION = 0.01..1.0
     HEIGHT_MAX_CORRECTION = 0.1..10.0
 
@@ -259,7 +266,39 @@ module Config
       unless (1..60).includes?(root.sleep.oyasumivr.poll_interval_s)
         errors << ValidationError.new("睡眠モード", "sleep.oyasumivr.poll_interval_s は 1 から 60 の範囲で指定する")
       end
+      validate_anchor(root.anchor, errors)
+      validate_long_press(root.input.long_press, errors)
       errors
+    end
+
+    private def validate_anchor(anchor : AnchorSection, errors : Array(ValidationError)) : Nil
+      unless ANCHOR_MODES.includes?(anchor.mode)
+        errors << ValidationError.new("足アンカー", "anchor.mode は #{ANCHOR_MODES.join(" / ")} のいずれかで指定する")
+      end
+      if anchor.tracking_system.strip.empty?
+        errors << ValidationError.new("足アンカー", "anchor.tracking_system は空にできない")
+      end
+      unless ANCHOR_MARKER_SECONDS.includes?(anchor.marker_seconds)
+        errors << ValidationError.new(
+          "足アンカー",
+          "anchor.marker_seconds は #{ANCHOR_MARKER_SECONDS.begin} から #{ANCHOR_MARKER_SECONDS.end} の間で指定する",
+        )
+      end
+    end
+
+    private def validate_long_press(long_press : LongPressSection, errors : Array(ValidationError)) : Nil
+      unless INPUT_BUTTONS.includes?(long_press.button)
+        errors << ValidationError.new("操作", "input.long_press.button は #{INPUT_BUTTONS.join(" / ")} のいずれかで指定する")
+      end
+      unless INPUT_HANDS.includes?(long_press.hands)
+        errors << ValidationError.new("操作", "input.long_press.hands は #{INPUT_HANDS.join(" / ")} のいずれかで指定する")
+      end
+      unless INPUT_HOLD_SECONDS.includes?(long_press.hold_seconds)
+        errors << ValidationError.new(
+          "操作",
+          "input.long_press.hold_seconds は #{INPUT_HOLD_SECONDS.begin} から #{INPUT_HOLD_SECONDS.end} の間で指定する",
+        )
+      end
     end
 
     private def validate_height(height : HeightSection, errors : Array(ValidationError)) : Nil

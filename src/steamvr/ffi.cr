@@ -35,6 +35,18 @@ module SteamVR
     TRACKING_UNIVERSE_STANDING = 1
     # k_unTrackedDeviceIndex_Hmd
     TRACKED_DEVICE_INDEX_HMD = 0_u32
+    # k_unTrackedDeviceIndexInvalid
+    TRACKED_DEVICE_INDEX_INVALID = 0xFFFFFFFF_u32
+    # k_unMaxTrackedDeviceCount
+    MAX_TRACKED_DEVICE_COUNT = 64
+    # ETrackedDeviceProperty_Prop_TrackingSystemName_String
+    PROP_TRACKING_SYSTEM_NAME = 1000
+    # ETrackedDeviceProperty_Prop_SerialNumber_String
+    PROP_SERIAL_NUMBER = 1002
+    # ETrackedControllerRole_TrackedControllerRole_LeftHand
+    CONTROLLER_ROLE_LEFT_HAND = 1
+    # ETrackedControllerRole_TrackedControllerRole_RightHand
+    CONTROLLER_ROLE_RIGHT_HAND = 2
 
     # HmdMatrix34_t。float m[3][4] を行優先で並べた 12 要素である。
     struct HmdMatrix34
@@ -56,6 +68,24 @@ module SteamVR
       tracking_result : Int32
       pose_is_valid : UInt8
       device_is_connected : UInt8
+    end
+
+    # VRControllerAxis_t
+    struct VRControllerAxis
+      x : Float32
+      y : Float32
+    end
+
+    # VRControllerState_t（Windows では 64 バイト）
+    #
+    # openvr_capi.h がこの構造体を 4 バイト境界に詰めるのは Linux と macOS だけである。
+    # Windows では既定の境界で並び、packet_num の後ろに 4 バイトの詰め物が入る。
+    # Crystal の lib 構造体は C と同じ規則で並べるので、宣言はそのままでよい。
+    struct VRControllerState
+      packet_num : UInt32
+      button_pressed : UInt64
+      button_touched : UInt64
+      axis : VRControllerAxis[5]
     end
 
     # VREvent_t は openvr_capi.h で 4 バイト境界に詰められている。

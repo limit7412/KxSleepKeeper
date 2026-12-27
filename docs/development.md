@@ -52,6 +52,34 @@ Crystal が `/ENTRY:wmainCRTStartup` を明示しているので、そちらは�
 `openvr_api.dll` はリンクしない。
 SteamVR がインストールしたものを実行時に探してロードする。
 
+## ドライバのビルド（Windows）
+
+足の向きの固定に使う SteamVR ドライバは C++ で書いてあり、本体とは別にビルドする。
+必要なものは Visual Studio 2022 以降の C++ ビルドツールと、それに付属する CMake である。
+
+```powershell
+pwsh scripts/build-driver.ps1
+```
+
+スクリプトは `driver/` を CMake でビルドし、テストを実行し、SteamVR が読める並びで `driver-dist/kxsleepkeeper/` へ置く。
+C のランタイムは静的にリンクする。ドライバは vrserver のプロセスへ読み込まれるので、Visual C++ の再頒布可能パッケージの有無で読み込みの成否が変わるのを避けるためである。
+
+テストは 2 つある。
+`anchor_core_test` は補正の計算と通信の形式を確かめる。OpenVR にも Windows にも依らないので、Linux でも動く。
+`driver_harness` は、ビルドした DLL を vrserver の代わりに読み込み、偽の `IVRServerDriverHost` を渡して、姿勢の横取り、パイプでの指示、終了時の復元を確かめる。こちらは Windows でしか動かない。
+
+手元でビルドしたドライバを SteamVR へ登録するには、SteamVR を終了してから次を実行する。
+
+```powershell
+pwsh scripts/install-driver.ps1 -DriverPath driver-dist\kxsleepkeeper
+```
+
+解除は `-Uninstall` を付ける。
+登録は SteamVR の設定へフォルダの場所を書くだけなので、ビルドし直せば次の SteamVR の起動から新しい DLL が使われる。
+SteamVR が動いている間は DLL が開かれており、ビルドの上書きが失敗する。
+
+ドライバのログは SteamVR のログ（`vrserver.txt`）に `KxSleepKeeper:` で始まる行として出る。
+
 ## バージョンとリリース
 
 版の source of truth はタグである。
@@ -83,7 +111,9 @@ GitHub でタグ `X.Y.Z` のリリースを作って公開すると、`.github/w
 ### 配布用の zip
 
 リリースとプレリリースには、exe と並べて `KxSleepKeeper-<バージョン>.zip` も添付する。
-中身は `KxSleepKeeper/` フォルダの下に置いた exe、`LICENSE.txt`、`THIRD-PARTY-NOTICES.md` である。
+中身は `KxSleepKeeper/` フォルダの下に置いた exe、`LICENSE.txt`、`THIRD-PARTY-NOTICES.md`、ドライバ一式（`driver/`）、ドライバを登録する `install-driver.ps1` である。
+ドライバは exe 単体では配れないので、足の向きの固定を使う利用者は zip を取得する。
+自動更新が置き換えるのは exe だけである。ドライバとの通信の形式を変えた版では、利用者が zip からドライバを入れ替える必要がある。
 作るのは `scripts/package.ps1` で、手元でも `pwsh scripts/package.ps1 -Version 1.2.3` で同じものを作れる。
 
 ### ワークフローが使うアクションの固定
@@ -110,11 +140,14 @@ shards install
 crystal tool format --check src spec
 crystal spec
 crystal build --cross-compile --target x86_64-pc-windows-msvc src/main.cr -o kx
+cmake -S driver -B driver/build && cmake --build driver/build && ctest --test-dir driver/build
 ```
 
 最後のクロスコンパイルは、リンクを行わずに Windows 向けの意味解析だけを走らせる。
 FFI の宣言やトレイなど、Linux では実行できないコードもここで型検査される。
 実行ファイルはできないので、動作の確認には Windows が要る。
+
+最後の行はドライバの単体テストである。Linux ではドライバの DLL 自体はビルドされず、計算と通信の形式のテストだけが走る。
 
 CI もこの 2 段構成を採っている。
 Linux のジョブで書式と単体テストとクロスコンパイルを回し、Windows のジョブで実際のビルドと単体テストを行う。
@@ -150,6 +183,28 @@ KxNotifyUtils から移植したコードであり、移植元では動いてい
 - タブの「今の高さを記憶」と「高さを今すぐ復元」をレーザーで押せて、結末がボタンの下に出ること
 - トラッキングを失わせた後、タブの札と直近の記録が 1 秒ほどで変わること
 - SteamVR を終了して起動し直した後も、タブが出ること
+
+足の向きの固定も新しく書いたもので、実機ではまだ一度も動かしていない。
+CI が確かめているのは、計算、通信の形式、偽の vrserver に対する横取りとパイプまでである。
+ドライバは vrserver に読み込まれるので、初めて試すときは SteamVR が落ちても困らない状況で行う。
+SteamVR が起動しなくなった場合は、`install-driver.ps1 -Uninstall` で登録を外す。
+
+- ドライバを登録して SteamVR を起動したとき、SteamVR が通常どおり起動し、`vrserver.txt` に `KxSleepKeeper: pose hooks installed (mask 3)` の行が出ること
+- 本体のログへ「ドライバとつながった」が出ること
+- Standable のトラッカーが対象として選ばれること。選ばれない場合は、ログの機器の一覧にあるシリアル番号を確かめる
+- 固定の 1 秒後に、ログへ「対象の機器の姿勢が、すべてドライバを通っている」が出ること。「通っていない機器がある」が出た場合、仮想関数テーブルの差し替えでは Standable の姿勢を横取りできていない
+- 横になって固定し、体の向きを変えたときに、足の向きが固定した時点の向きへ戻ること。回る向きが逆でないこと
+- 立ち上がったときに補正が抜け、足が体の下へ戻ること
+- `anchor.mode` を `freeze` にしたとき、腰と足がその場で止まること
+- 解除したとき、足が跳ねずに 0.5 秒ほどで元へ戻ること
+- 本体を終了したとき、10 秒ほどで固定が外れること
+- Space Calibrator を併用しているとき、どちらの補正も働くこと
+- Standable のベッドモードと併用したときの見え方
+- 両手の A ボタンの長押しが、ダッシュボードを閉じた状態と VRChat を前面にした状態の両方で届くこと。使っているコントローラーで A に当たるボタンがどれか
+- 振動が、固定で 1 回、解除で 2 回返ること
+- 足元の矢印が、腰から足への向きに沿って体のすぐ下に出て、5 秒で消えること
+- ダッシュボードのタブの「足アンカー」の札とボタンが枠に収まり、押せること
+- SteamVR を終了するとき、vrserver が止まらずに終わること
 
 更新の確認は GitHub の API を認証なしで読む。
 リポジトリが非公開の間はリリースの一覧を取得できないため、確認は「取得できなかった」で終わる。
