@@ -137,5 +137,11 @@
   "dashboard.anchor.driver_incompatible_detail": "Replace the driver",
   "dashboard.anchor.mode_direction": "Direction only",
   "dashboard.anchor.mode_freeze": "Full freeze",
-  "dashboard.anchor.correction": "Correction {value}°"
+  "dashboard.anchor.correction": "Correction {value}°",
+  "notify.height_auto_corrected.title": "Height restored",
+  "notify.height_auto_corrected.body": "Restored a height shift of {value} m after tracking recovered",
+  "notify.height_auto_out_of_range.title": "Height not restored",
+  "notify.height_auto_out_of_range.body": "The height shift after tracking recovered is {value} m, which exceeds the configured maximum",
+  "notify.height_auto_failed.title": "Could not restore height",
+  "notify.height_auto_failed.body": "The height is off by {value} m after tracking recovered, but it could not be restored. See the log for details"
 }

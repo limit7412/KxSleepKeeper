@@ -78,6 +78,9 @@ module Height
     # 手動の操作はこれを問わない。利用者がその場で選んだ操作である。
     property sleeping : Proc(Bool) = -> { true }
 
+    # 記録を 1 件足すたびに呼ぶフック。composition root が通知を差し込む。
+    property on_record : Proc(Record, Nil) = ->(_record : Record) { }
+
     def initialize(@repository : Repository, @settings : Settings = Settings.new, @clock : Proc(Time) = -> { Time.local })
       @window = [] of Sample
       @session = 0_i64
@@ -157,13 +160,31 @@ module Height
       return ManualResult.new(ManualOutcome::NotTracked) unless sample
 
       delta = sample.position.y - target
-      return ManualResult.new(ManualOutcome::AlreadyThere) if delta.abs < MANUAL_EPSILON
+      if delta.abs < MANUAL_EPSILON
+        settle_manually
+        return ManualResult.new(ManualOutcome::AlreadyThere)
+      end
       return ManualResult.new(ManualOutcome::OutOfRange, delta) if delta.abs > @settings.max_correction
       return ManualResult.new(ManualOutcome::WriteFailed, delta) unless shift(delta)
 
       # 書き直す前の位置は窓に残さない。残すと、次のロスト前の位置に古い高さが混ざる。
       @window.clear
+      settle_manually
       ManualResult.new(ManualOutcome::Restored, delta)
+    end
+
+    # 手動で高さを決めたら、復帰後の自動の判定を打ち切る。
+    #
+    # 落ち着くのを待っている間に手動で戻した場合、判定を残すと、
+    # ロスト前の高さとの差を見つけて、利用者が選んだ高さを書き直してしまう。
+    private def settle_manually : Nil
+      return unless @phase.settling?
+
+      @phase = Phase::Tracking
+      @baseline = nil
+      @recovered_at = nil
+      @attempts = 0
+      Log.info { "手動で高さを決めたため、復帰後の自動の判定を打ち切る" }
     end
 
     private def reset : Nil
@@ -299,7 +320,8 @@ module Height
     end
 
     private def add_record(outcome : Outcome, delta : Float64, horizontal : Float64) : Nil
-      @history << Record.new(@clock.call, outcome, @lost_for, delta, horizontal)
+      record = Record.new(@clock.call, outcome, @lost_for, delta, horizontal)
+      @history << record
       @history.shift if @history.size > HISTORY_LIMIT
 
       detail = "ロスト #{@lost_for.total_seconds.round(1)} 秒、高さの差 #{signed(delta)} m、水平の差 #{signed(horizontal)} m"
@@ -321,6 +343,7 @@ module Height
       in .gave_up?
         Log.warn { "復帰した。#{MAX_ATTEMPTS} 回書き直しても高さが戻らないため打ち切る: #{detail}" }
       end
+      @on_record.call(record)
     end
 
     # 基準位置を動かして、HMD の高さを delta だけ下げる。

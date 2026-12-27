@@ -268,6 +268,9 @@ module Config
       end
       validate_anchor(root.anchor, errors)
       validate_long_press(root.input.long_press, errors)
+      unless (1..65535).includes?(root.xsoverlay.port)
+        errors << ValidationError.new("XSOverlay", "xsoverlay.port は 1 から 65535 の範囲で指定する")
+      end
       errors
     end
 

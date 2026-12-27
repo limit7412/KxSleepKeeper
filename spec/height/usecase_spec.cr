@@ -48,6 +48,18 @@ end
 
 describe Height::Usecase do
   describe "#step" do
+    it "記録を足すたびに、フックへ知らせる" do
+      driver = Driver.new
+      seen = [] of Height::Outcome
+      driver.usecase.on_record = ->(record : Height::Record) { seen << record.outcome; nil }
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      seen.should eq [Height::Outcome::Corrected]
+    end
+
     it "復帰後に高さがずれていれば、ロスト前の高さへ戻す" do
       driver = Driver.new
       driver.warm_up
@@ -390,6 +402,26 @@ describe Height::Usecase do
       restored.outcome.should eq Height::ManualOutcome::Restored
       restored.value.should be_close(0.42, 1e-4)
       driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "復帰後の待ちの間に手動で戻したら、自動の判定で書き直さない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      # 覚えた高さ 1.0 m より低い 0.8 m で寝ている間にロストし、復帰後は 1.2 m に見える。
+      driver.repository.floor += 0.2
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.4)
+      driver.run(500.milliseconds)
+      driver.usecase.phase.settling?.should be_true
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
+      driver.usecase.phase.tracking?.should be_true
+      driver.run(5.seconds)
+
+      driver.seen_height.should be_close(1.0, 1e-4)
+      driver.outcomes.should be_empty
     end
 
     it "動かさない設定でも手動の操作は受け付ける" do

@@ -61,7 +61,7 @@ KxSleepKeeper は OpenVR のヘッダに記述された関数テーブルの構�
 - ライセンス: MIT License
 - https://github.com/limit7412/KxNotifyUtils
 
-常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、更新、OyasumiVR 連携、ビルドとリリースの手順）を移植している。
+常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、更新、OyasumiVR 連携、XSOverlay への通知、ビルドとリリースの手順）を移植している。
 
 ## KxSleepKeeper
 

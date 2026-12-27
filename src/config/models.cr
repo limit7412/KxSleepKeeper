@@ -97,6 +97,21 @@ module Config
     end
   end
 
+  # XSOverlay へ出す通知の設定。
+  class XSOverlaySection
+    include JSON::Serializable
+
+    # 高さを戻したことと、手動の操作の結末を XSOverlay へ出すか。
+    # XSOverlay が動いていなければ何も起こらない。
+    property enabled : Bool = true
+
+    # XSOverlay の WebSocket API のポート。XSOverlay の設定で変えた場合に合わせる。
+    property port : Int32 = 42070
+
+    def initialize
+    end
+  end
+
   # 睡眠中かを判断する入力の設定。入力ごとに項目を持つ。
   class SleepSection
     include JSON::Serializable
@@ -183,6 +198,7 @@ module Config
     property dashboard : DashboardSection = DashboardSection.new
     property anchor : AnchorSection = AnchorSection.new
     property input : InputSection = InputSection.new
+    property xsoverlay : XSOverlaySection = XSOverlaySection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"

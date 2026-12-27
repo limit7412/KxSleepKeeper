@@ -20,6 +20,7 @@ Neither has been verified on a real SteamVR setup yet.
 - Keeps the direction of the Standable hip and foot trackers at the direction they had when locked (requires registering a SteamVR driver)
 - Toggles the lock with a long press on the controllers and reports the result with haptics
 - Shows an arrow at your feet for a few seconds when the lock is set
+- Notifies you inside the HMD through XSOverlay when the height is restored and when a manual action finishes
 - Reads a config file and reloads it after manual edits
 - Writes daily-rotated logs
 - Checks for new versions, and downloads and applies them from the tray menu
@@ -85,6 +86,20 @@ You can also restore the height by hand from the tray menu.
 "Remember current height" stores the current HMD height, and "Restore height now" returns to it.
 If nothing has been remembered, it returns to the height just before tracking was last lost.
 The manual actions work regardless of `height.mode` and the sleep mode.
+
+### XSOverlay notifications
+
+If [XSOverlay](https://store.steampowered.com/app/1173510/XSOverlay/) is running on the same PC, the following are shown inside the HMD.
+
+- The result of the manual actions (remembering and restoring the height)
+- That the height was restored automatically, or that a shift could not be restored
+
+Automatic notifications are silent. When the OyasumiVR integration is enabled, automatic notifications are not shown while sleep mode is on.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `xsoverlay.enabled` | `true` | Send notifications to XSOverlay |
+| `xsoverlay.port` | `42070` | Port of the XSOverlay WebSocket API |
 
 ### Dashboard tab
 

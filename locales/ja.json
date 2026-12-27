@@ -137,5 +137,11 @@
   "dashboard.anchor.driver_incompatible_detail": "ドライバを入れ替えてください",
   "dashboard.anchor.mode_direction": "向きだけ固定",
   "dashboard.anchor.mode_freeze": "完全固定",
-  "dashboard.anchor.correction": "補正 {value}°"
+  "dashboard.anchor.correction": "補正 {value}°",
+  "notify.height_auto_corrected.title": "高さを戻しました",
+  "notify.height_auto_corrected.body": "トラッキングの復帰後に、高さのずれ {value} m を戻しました",
+  "notify.height_auto_out_of_range.title": "高さを戻しませんでした",
+  "notify.height_auto_out_of_range.body": "トラッキングの復帰後の高さのずれが {value} m あり、設定の上限を超えています",
+  "notify.height_auto_failed.title": "高さを戻せませんでした",
+  "notify.height_auto_failed.body": "トラッキングの復帰後に高さが {value} m ずれていますが、戻せませんでした。詳細はログを確認してください"
 }

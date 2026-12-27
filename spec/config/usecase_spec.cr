@@ -228,6 +228,14 @@ describe Config::Usecase do
       Config::Root.from_json(%({"dashboard": {"enabled": false}})).dashboard.enabled.should be_false
     end
 
+    it "範囲の外の xsoverlay.port を弾く" do
+      Config::Root.default.xsoverlay.enabled.should be_true
+      target, _ = usecase
+      root = Config::Root.default
+      root.xsoverlay.port = 0
+      target.validate(root).map(&.message).join.should contain("xsoverlay.port")
+    end
+
     it "範囲の外の sleep.oyasumivr.poll_interval_s を弾く" do
       target, _ = usecase
 
