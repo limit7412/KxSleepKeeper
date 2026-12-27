@@ -3,7 +3,13 @@ require "log"
 require "./config/models"
 require "./config/repository"
 require "./config/usecase"
+require "./dashboard/presenter"
+require "./dashboard/usecase"
 require "./error/usecase"
+require "./height/openvr_repository"
+require "./height/usecase"
+require "./oyasumivr/models"
+require "./oyasumivr/repository"
 require "./runtime/i18n"
 require "./runtime/logging"
 require "./runtime/paths"
@@ -17,6 +23,7 @@ require "./update/installer"
 require "./update/models"
 require "./update/repository"
 require "./update/usecase"
+require "./xsoverlay/repository"
 
 # composition root。
 # 設定の解決、アダプタの選択、usecase への依存注入をここで一度だけ行う。
@@ -114,6 +121,27 @@ module KxSleepKeeper
       @update_staged_tag = nil.as(String?)
       # 覚えてある結末がどのチャンネルのものか。今の設定と突き合わせるために持つ。
       @update_last_channel = nil.as(String?)
+      @height = Height::Usecase.new(Height::OpenVRRepository.new(@openvr))
+      # 睡眠中かを読む先。使うかどうかは apply で設定から決める。
+      @oyasumivr = OyasumiVR::Repository.new(OyasumiVR::NetworkClient.new)
+      # 連携を使っている間は、睡眠モードのときだけ高さを自動で戻す。
+      # 見つけていない間と読めていない間は戻さない。起きているのに戻すほうが害が大きい。
+      @height.sleeping = -> { !@oyasumivr.enabled? || @oyasumivr.state.asleep? }
+      # 直近に見た連携の状態。変わったときだけログへ書くために持つ。
+      @oyasumivr_status = OyasumiVR::Status::Disabled
+      # HMD の中へ出す通知の送り先。トレイのバルーンは HMD を被っている間は見えない。
+      @xsoverlay = XSOverlay::WebsocketRepository.new
+      @height.on_record = ->(record : Height::Record) { notify_record(record) }
+      # SteamVR のダッシュボードのタブ。設定で無効にしている間と、例外で止めた後は nil である。
+      @dashboard = nil.as(Dashboard::Usecase?)
+      # タブの描画先。作るのは 1 回だけで、以後は使い回す。
+      @dashboard_canvas = nil.as(Dashboard::Canvas?)
+      # タブで押された操作。画面の 1 拍を抜けてから行うために溜める。
+      @dashboard_actions = [] of String
+      # 高さの手動の操作の直近の結末。タブのボタンの下へ出す。
+      @height_notice = ""
+      # 例外でタブを止めたか。止めた後は、設定を読み直しても作り直さない。
+      @dashboard_failed = false
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -229,9 +257,24 @@ module KxSleepKeeper
     # 機能を足したら、その usecase への差し替えをここへ並べる。
     private def apply(root : ::Config::Root) : Nil
       Runtime::Logging.setup(@log_backend, root.log_level)
+      @height.settings = height_settings(root.height)
+      @oyasumivr.configure(root.sleep.oyasumivr.enabled, root.sleep.oyasumivr.poll_interval_s.seconds)
+      sync_dashboard(root)
+      @xsoverlay.configure(root.xsoverlay.enabled, root.xsoverlay.port)
       # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
       # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
       check_update unless @update.checked?(root.update.channel)
+    end
+
+    # 設定の文字列と秒数を、高さの保護が使う型へ直す。
+    # 値は検証を通っている。知らない動かし方が来た場合は、書き込まないほうへ倒す。
+    private def height_settings(section : ::Config::HeightSection) : Height::Settings
+      Height::Settings.new(
+        Height::Mode.parse?(section.mode) || Height::Mode::Observe,
+        section.settle_seconds.seconds,
+        section.min_correction_m,
+        section.max_correction_m,
+      )
     end
 
     private def start_tray : Bool
@@ -862,6 +905,10 @@ module KxSleepKeeper
         apply_update_now
       in .open_release_page?
         open_release_page
+      in .remember_height?
+        notify_height(@height.remember)
+      in .restore_height?
+        notify_height(@height.restore)
       in .quit?
         @stopping = true
       end
@@ -879,6 +926,152 @@ module KxSleepKeeper
       else
         @errors.notify(Runtime::I18n.t("notify.config_invalid.title"), errors.map(&.to_s).join("\n"))
       end
+    end
+
+    # 睡眠モードの切り替わりをログへ残す。
+    # 高さを戻さなかった理由を後から追うときに、その時点で睡眠モードだったかが要る。
+    private def log_oyasumivr_status : Nil
+      status = @oyasumivr.status
+      return if status == @oyasumivr_status
+
+      @oyasumivr_status = status
+      case status
+      in .disabled?  then Log.info { "OyasumiVR 連携: 使わない" }
+      in .not_found? then Log.info { "OyasumiVR 連携: OyasumiVR を見つけていない" }
+      in .connected? then Log.info { "OyasumiVR 連携: 睡眠モードは切れている" }
+      in .asleep?    then Log.info { "OyasumiVR 連携: 睡眠モードに入っている" }
+      end
+    end
+
+    # 高さの手動の操作の結末を知らせる。
+    # 押した人へは必ず返す。黙ると無反応と区別が付かない。
+    private def notify_height(result : Height::ManualResult) : Nil
+      value = {"value" => "%.2f" % result.value.abs}
+      title, body =
+        case result.outcome
+        in .remembered?
+          {"notify.height_remembered.title", "notify.height_remembered.body"}
+        in .restored?
+          direction = result.value > 0 ? "notify.height_restored.body_lowered" : "notify.height_restored.body_raised"
+          {"notify.height_restored.title", direction}
+        in .already_there?
+          {"notify.height_already_there.title", "notify.height_already_there.body"}
+        in .not_tracked?
+          {"notify.height_not_tracked.title", "notify.height_not_tracked.body"}
+        in .nothing_remembered?
+          {"notify.height_nothing_remembered.title", "notify.height_nothing_remembered.body"}
+        in .out_of_range?
+          {"notify.height_out_of_range.title", "notify.height_out_of_range.body"}
+        in .write_failed?
+          {"notify.height_write_failed.title", "notify.height_write_failed.body"}
+        end
+      title_text = Runtime::I18n.t(title)
+      body_text = Runtime::I18n.t(body, value)
+      # HMD を被っている間はバルーンが見えないので、ダッシュボードのタブにも同じ結末を出す。
+      @height_notice = "#{Time.local.to_s("%H:%M")} #{title_text}: #{body_text}"
+      @errors.notify(title_text, body_text)
+      # 手動の操作は、押した人がその場で結末を待っている。音も鳴らす。
+      @xsoverlay.notify(XSOverlay::Notification.new(title_text, body_text))
+    end
+
+    # 自動の判定の結末を XSOverlay へ出す。
+    #
+    # 出すのは、高さを動かしたときと、動かすべきなのに動かせなかったときだけである。
+    # 睡眠モードの間は出さない。寝ている人の目の前に通知を出すことになる。
+    # 睡眠モードを読んでいない場合は寝ているかが分からないので、音を鳴らさずに出す。
+    private def notify_record(record : Height::Record) : Nil
+      key = case record.outcome
+            when .corrected?    then "notify.height_auto_corrected"
+            when .out_of_range? then "notify.height_auto_out_of_range"
+            when .write_failed? then "notify.height_auto_failed"
+            when .gave_up?      then "notify.height_auto_failed"
+            end
+      return unless key
+      return if @oyasumivr.enabled? && @oyasumivr.state.asleep?
+
+      value = {"value" => "%.2f" % record.height_delta.abs}
+      @xsoverlay.notify(XSOverlay::Notification.new(
+        Runtime::I18n.t("#{key}.title"), Runtime::I18n.t("#{key}.body", value), silent: true))
+    rescue exception
+      Log.warn(exception: exception) { "XSOverlay への通知に失敗した" }
+    end
+
+    # ダッシュボードのタブを、設定の有効と無効に合わせる。
+    private def sync_dashboard(root : ::Config::Root) : Nil
+      if root.dashboard.enabled
+        @dashboard ||= build_dashboard unless @dashboard_failed
+      else
+        @dashboard.try(&.stop)
+        @dashboard = nil
+      end
+    end
+
+    # SteamVR のダッシュボードのタブを組み立てる。
+    #
+    # OpenVR の接続は、ほかの機能と同じものを借りる。初期化は 1 プロセスに 1 回だけである。
+    # Windows 以外では描画先が無いので、タブは作らない。
+    private def build_dashboard : Dashboard::Usecase?
+      {% if flag?(:windows) %}
+        translate = ->(key : String, vars : Hash(String, String)) { Runtime::I18n.t(key, vars) }
+        presenter = Dashboard::Presenter.new(translate)
+        font = Runtime::I18n.t("dashboard.font_family_windows")
+        Dashboard::Usecase.new(
+          Dashboard::SharedOpenVROverlay.new(
+            -> { @openvr.opened? },
+            -> { @openvr.session },
+            ->(version : String) { @openvr.interface(version) },
+            Dashboard::D3D11Texture.new,
+          ),
+          Dashboard::View.new(->(key : String) { Runtime::I18n.t(key) }),
+          Runtime::I18n.t("dashboard.tab_name"),
+          -> do
+            canvas = @dashboard_canvas ||= begin
+              created = Dashboard::GdiplusCanvas.create(
+                Dashboard::View::WIDTH, Dashboard::View::HEIGHT, Dashboard::View::PIXEL_SCALE)
+              created.try(&.font_family=(font))
+              created.as(Dashboard::Canvas?)
+            end
+            canvas
+          end,
+          -> { presenter.snapshot(dashboard_state) },
+          -> { Dashboard::GdiplusCanvas.create(Dashboard::Icon::SIZE, Dashboard::Icon::SIZE).as(Dashboard::Canvas?) },
+          # 押された操作は溜めておき、画面の 1 拍を抜けてから行う（step_dashboard）。
+          ->(action : String) { @dashboard_actions << action; nil },
+          icon_inverted: Dashboard::Icon.inverted?(VERSION),
+        )
+      {% else %}
+        nil
+      {% end %}
+    end
+
+    private def dashboard_state : Dashboard::State
+      Dashboard::State.new(
+        phase: @height.phase,
+        mode: @height.settings.mode,
+        lost_count: @height.lost_count,
+        remembered_height: @height.remembered_height,
+        oyasumivr: @oyasumivr.status,
+        notice: @height_notice,
+        history: @height.history,
+      )
+    end
+
+    # ダッシュボードのタブを 1 拍進め、押された操作を行う。
+    #
+    # 例外が出たらタブを止める。タブは見るためのもので、無くても高さの保護は働く。
+    private def step_dashboard : Nil
+      @dashboard.try(&.tick)
+      until @dashboard_actions.empty?
+        case @dashboard_actions.shift
+        when Dashboard::Presenter::ACTION_REMEMBER then handle(Runtime::Tray::Command::RememberHeight)
+        when Dashboard::Presenter::ACTION_RESTORE  then handle(Runtime::Tray::Command::RestoreHeight)
+        end
+      end
+    rescue exception
+      Log.error(exception: exception) { "ダッシュボードの処理で例外が出たため、タブを止める" }
+      @dashboard.try(&.stop) rescue nil
+      @dashboard = nil
+      @dashboard_failed = true
     end
 
     # 見つけている版のリリースページを開く。
@@ -937,6 +1130,10 @@ module KxSleepKeeper
       retry_records if @scheduler.retry_record?
       check_update if @scheduler.check_update?
       @scheduler.step
+      @oyasumivr.tick
+      log_oyasumivr_status
+      @errors.guard("error.height_poll") { @height.step } if @scheduler.poll_height?
+      step_dashboard
       # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
       # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。
       @tray.close_menu if @scheduler.quit_requested?
@@ -986,6 +1183,9 @@ module KxSleepKeeper
       Log.info { "KxSleepKeeper を終了する" }
       flush_records
       @tray.stop rescue nil
+      # タブは OpenVR の接続を借りているので、接続を閉じる前に片付ける。
+      @dashboard.try(&.stop) rescue nil
+      @xsoverlay.stop rescue nil
       @openvr.close rescue nil
     end
   end

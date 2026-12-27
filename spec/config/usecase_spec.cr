@@ -157,6 +157,96 @@ describe Config::Usecase do
     end
   end
 
+  describe "#validate（高さの保護）" do
+    it "既定値は通す" do
+      target, _ = usecase
+      target.validate(Config::Root.default).should be_empty
+    end
+
+    it "既定では書き込まない動かし方にする" do
+      Config::Root.default.height.mode.should eq "observe"
+    end
+
+    it "off と observe と restore の height.mode は通す" do
+      target, _ = usecase
+      root = Config::Root.default
+
+      %w[off observe restore].each do |mode|
+        root.height.mode = mode
+        target.validate(root).should be_empty
+      end
+    end
+
+    it "未知の height.mode を弾く" do
+      target, _ = usecase
+      root = Config::Root.default
+      root.height.mode = "auto"
+
+      target.validate(root).map(&.message).any?(&.includes?("height.mode")).should be_true
+    end
+
+    it "範囲の外の数値を弾く" do
+      target, _ = usecase
+
+      {
+        "height.settle_seconds"   => ->(root : Config::Root) { root.height.settle_seconds = 0.2 },
+        "height.min_correction_m" => ->(root : Config::Root) { root.height.min_correction_m = 0.0 },
+        "height.max_correction_m" => ->(root : Config::Root) { root.height.max_correction_m = 50.0 },
+      }.each do |key, change|
+        root = Config::Root.default
+        change.call(root)
+        target.validate(root).map(&.message).any?(&.includes?(key)).should be_true, "#{key} が通ってしまった"
+      end
+    end
+
+    # 範囲はそれぞれ通っていても、下限が上限以上だと直す範囲が空になる。
+    it "下限が上限以上の組み合わせを弾く" do
+      target, _ = usecase
+      root = Config::Root.default
+      root.height.min_correction_m = 0.5
+      root.height.max_correction_m = 0.5
+
+      target.validate(root).should_not be_empty
+    end
+
+    it "古い設定ファイルに無い height は既定値で読む" do
+      root = Config::Root.from_json(%({"log_level": "debug"}))
+
+      root.height.mode.should eq "observe"
+      root.height.settle_seconds.should eq 2.0
+    end
+  end
+
+  describe "#validate（睡眠モード）" do
+    it "OyasumiVR 連携は既定で使わない" do
+      Config::Root.default.sleep.oyasumivr.enabled.should be_false
+    end
+
+    it "ダッシュボードのタブは既定で出す。古い設定ファイルに項目が無くても同じである" do
+      Config::Root.default.dashboard.enabled.should be_true
+      Config::Root.from_json("{}").dashboard.enabled.should be_true
+      Config::Root.from_json(%({"dashboard": {"enabled": false}})).dashboard.enabled.should be_false
+    end
+
+    it "範囲の外の xsoverlay.port を弾く" do
+      Config::Root.default.xsoverlay.enabled.should be_true
+      target, _ = usecase
+      root = Config::Root.default
+      root.xsoverlay.port = 0
+      target.validate(root).map(&.message).join.should contain("xsoverlay.port")
+    end
+
+    it "範囲の外の sleep.oyasumivr.poll_interval_s を弾く" do
+      target, _ = usecase
+
+      [0, 61].each do |seconds|
+        root = Config::Root.default
+        root.sleep.oyasumivr.poll_interval_s = seconds
+        target.validate(root).map(&.message).any?(&.includes?("poll_interval_s")).should be_true
+      end
+    end
+  end
+
   # アプリ自身が書き込む記録（SteamVR の登録）の書き戻し。
   # 利用者の操作を伴わずに走るため、外部の編集を巻き込まないことが要る。
   describe "#record" do

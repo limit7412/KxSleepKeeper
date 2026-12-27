@@ -28,6 +28,8 @@ module Runtime
       DownloadUpdate    =  8
       ApplyUpdate       =  9
       OpenReleasePage   = 10
+      RememberHeight    = 11
+      RestoreHeight     = 12
     end
 
     # 更新の進み具合。メニューに出す項目を選ぶために持つ。
@@ -274,6 +276,10 @@ module Runtime
           append(menu, Command::RegisterSteamVR, I18n.t("tray.menu.register_steamvr"), enabled: @steamvr_available)
         end
         append(menu, Command::OpenLogDirectory, I18n.t("tray.menu.open_logs"))
+        separator(menu)
+        # 高さの操作は HMD の位置を読むため、SteamVR につながっている間だけ選べる。
+        append(menu, Command::RememberHeight, I18n.t("tray.menu.remember_height"), enabled: @steamvr_available)
+        append(menu, Command::RestoreHeight, I18n.t("tray.menu.restore_height"), enabled: @steamvr_available)
         separator(menu)
         append(menu, Command::CheckUpdate, I18n.t("tray.menu.check_update"))
         append_update_action(menu)

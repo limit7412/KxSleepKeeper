@@ -43,6 +43,85 @@ module Config
     end
   end
 
+  # SteamVR のダッシュボードのタブの設定。
+  class DashboardSection
+    include JSON::Serializable
+
+    # タブを出すか。タブには状態と直近の記録、高さの手動の操作を出す。
+    property enabled : Bool = true
+
+    def initialize
+    end
+  end
+
+  # 高さの保護の設定。
+  #
+  # 数値の既定値は、実機の記録で確かめたものではない。
+  class HeightSection
+    include JSON::Serializable
+
+    # 動かし方。"off" は何もしない。"observe" はロストと復帰を記録するだけで、
+    # SteamVR へは何も書かない。"restore" は復帰後に高さがずれていれば書き直す。
+    #
+    # 既定は "observe" にしてある。書き直しは SteamVR の設定として確定するため、
+    # どれだけずれるかを記録で確かめる前に、黙って書く動きを既定にはしない。
+    property mode : String = "observe"
+
+    # 復帰してから高さを測るまでに待つ秒数。
+    # 復帰の直後は、位置がまだ動いていることがある。
+    property settle_seconds : Float64 = 2.0
+
+    # これより小さいずれ（メートル）は直さない。寝返りで頭の高さが変わる程度を見込む。
+    property min_correction_m : Float64 = 0.05
+
+    # これより大きいずれ（メートル）は直さない。
+    # 頭が実際に動いたか、読み取りが異常な値を返したと見る。
+    property max_correction_m : Float64 = 3.0
+
+    def initialize
+    end
+  end
+
+  # OyasumiVR 連携の設定。
+  class SleepOyasumiVR
+    include JSON::Serializable
+
+    # 有効にすると、OyasumiVR の睡眠モードの間だけ高さを自動で戻す。
+    property enabled : Bool = false
+
+    # 睡眠モードを読みに行く間隔。
+    # 切り替えに追従するまでの遅れはこの長さまでになる。
+    property poll_interval_s : Int32 = 5
+
+    def initialize
+    end
+  end
+
+  # XSOverlay へ出す通知の設定。
+  class XSOverlaySection
+    include JSON::Serializable
+
+    # 高さを戻したことと、手動の操作の結末を XSOverlay へ出すか。
+    # XSOverlay が動いていなければ何も起こらない。
+    property enabled : Bool = true
+
+    # XSOverlay の WebSocket API のポート。XSOverlay の設定で変えた場合に合わせる。
+    property port : Int32 = 42070
+
+    def initialize
+    end
+  end
+
+  # 睡眠中かを判断する入力の設定。入力ごとに項目を持つ。
+  class SleepSection
+    include JSON::Serializable
+
+    property oyasumivr : SleepOyasumiVR = SleepOyasumiVR.new
+
+    def initialize
+    end
+  end
+
   # 設定ファイル全体。
   #
   # 機能ごとの設定は、機能を足すときにセクションとして足す。
@@ -52,6 +131,10 @@ module Config
 
     property steamvr : SteamVRSection = SteamVRSection.new
     property update : UpdateSection = UpdateSection.new
+    property height : HeightSection = HeightSection.new
+    property sleep : SleepSection = SleepSection.new
+    property dashboard : DashboardSection = DashboardSection.new
+    property xsoverlay : XSOverlaySection = XSOverlaySection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"

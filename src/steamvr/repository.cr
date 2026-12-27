@@ -1,4 +1,18 @@
 module SteamVR
+  # 追跡されている機器の、ある時点の姿勢。
+  # FFI の構造体をコンテキストの外へ出さないための写しである。
+  struct DevicePose
+    # 機器からスタンディング空間への変換（3 行 4 列、行優先）。
+    getter matrix : StaticArray(Float32, 12)
+    # ETrackingResult の値。
+    getter tracking_result : Int32
+    getter? valid : Bool
+    getter? connected : Bool
+
+    def initialize(@matrix : StaticArray(Float32, 12), @tracking_result : Int32, @valid : Bool, @connected : Bool)
+    end
+  end
+
   # OpenVR 呼び出しの境界。
   # 実装は openvr_repository.cr が openvr_api.dll の動的ロードで提供する。
   abstract class Repository

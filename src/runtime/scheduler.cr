@@ -14,6 +14,11 @@ module Runtime
     # 設定へ書けなかった記録を書き直す間隔。
     RECORD_RETRY_INTERVAL = 60.seconds
 
+    # HMD の位置を読む間隔。
+    #
+    # ロスト前の位置は直近 3 秒の中央値で決める。この間隔なら 20 点ほどが入る。
+    HEIGHT_POLL_INTERVAL = 100.milliseconds
+
     getter? quit_requested : Bool = false
 
     def initialize(@steamvr : SteamVR::Usecase, @errors : Error::Usecase)
@@ -21,6 +26,7 @@ module Runtime
       @next_quit_poll = Time.instant
       @next_update_check = Time.instant + UPDATE_CHECK_INTERVAL
       @next_record_retry = Time.instant + RECORD_RETRY_INTERVAL
+      @next_height_poll = Time.instant
     end
 
     # 主ループから繰り返し呼ぶ 1 拍。
@@ -58,6 +64,14 @@ module Runtime
     def retry_record?(now : Time::Instant = Time.instant) : Bool
       return false if now < @next_record_retry
       @next_record_retry = now + RECORD_RETRY_INTERVAL
+      true
+    end
+
+    # HMD の位置を読むべき時刻になったかを返す。
+    # 読むことそのものは composition root が行う。
+    def poll_height?(now : Time::Instant = Time.instant) : Bool
+      return false if now < @next_height_poll
+      @next_height_poll = now + HEIGHT_POLL_INTERVAL
       true
     end
   end

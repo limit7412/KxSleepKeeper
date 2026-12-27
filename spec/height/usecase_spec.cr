@@ -1,0 +1,518 @@
+require "../spec_helper"
+require "../../src/height/usecase"
+
+# 時刻を手で進めながら usecase を回す。
+private class Driver
+  getter usecase : Height::Usecase
+  getter repository : Fakes::HeightRepository
+  getter now : Time::Instant
+
+  STEP = 100.milliseconds
+
+  def initialize(mode = Height::Mode::Restore, settle = 2.seconds, min = 0.05, max = 3.0)
+    @repository = Fakes::HeightRepository.new
+    @usecase = Height::Usecase.new(@repository, Height::Settings.new(mode, settle, min, max))
+    @now = Time.instant
+  end
+
+  def run(span : Time::Span) : Nil
+    (span / STEP).round.to_i.times do
+      @now += STEP
+      @usecase.step(@now)
+    end
+  end
+
+  # 起動の直後の待ちを過ぎ、ロスト前の位置を決められるだけ溜める。
+  def warm_up : Nil
+    run(Height::Usecase::STARTUP_GRACE + 5.seconds)
+  end
+
+  # span の間トラッキングを失い、その間にプレイスペースが shift だけ下がる。
+  # 原点が下がると、HMD はそのぶん高く見える。
+  def lose_for(span : Time::Span, shift : Float64 = 0.0) : Nil
+    @repository.lose
+    run(span)
+    @repository.floor -= shift
+    @repository.regain
+  end
+
+  def outcomes : Array(Height::Outcome)
+    @usecase.history.map(&.outcome)
+  end
+
+  # HMD の見えている高さ。
+  def seen_height : Float64
+    @repository.hmd_sample.not_nil!.position.y
+  end
+end
+
+describe Height::Usecase do
+  describe "#step" do
+    it "記録を足すたびに、フックへ知らせる" do
+      driver = Driver.new
+      seen = [] of Height::Outcome
+      driver.usecase.on_record = ->(record : Height::Record) { seen << record.outcome; nil }
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      seen.should eq [Height::Outcome::Corrected]
+    end
+
+    it "復帰後に高さがずれていれば、ロスト前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.seen_height.should be_close(1.42, 1e-6)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+      record = driver.usecase.history.last
+      record.height_delta.should be_close(0.42, 1e-4)
+      record.lost_for.should be_close(10.seconds, 200.milliseconds)
+      driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+
+    it "低く見える向きにずれた場合も戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: -0.6)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "観察だけの設定では、戻す量を記録して何も書かない" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Observed]
+      driver.usecase.history.last.height_delta.should be_close(0.42, 1e-4)
+      driver.repository.writes.should be_empty
+    end
+
+    it "動かさない設定では、ロストも記録しない" do
+      driver = Driver.new(mode: Height::Mode::Off)
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.usecase.history.should be_empty
+      driver.repository.writes.should be_empty
+      driver.usecase.phase.should eq Height::Usecase::Phase::Idle
+    end
+
+    it "睡眠モードでなければ、戻す量を記録して何も書かない" do
+      driver = Driver.new
+      driver.usecase.sleeping = -> { false }
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::NotSleeping]
+      driver.repository.writes.should be_empty
+    end
+
+    # ロストの間に起きた場合、見える高さの差は頭が動いたぶんである。
+    it "ロストの間に睡眠モードが切れたら書かない" do
+      driver = Driver.new
+      asleep = true
+      driver.usecase.sleeping = -> { asleep }
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(10.seconds)
+      asleep = false
+      driver.repository.floor -= 0.42
+      driver.repository.regain
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::NotSleeping]
+      driver.repository.writes.should be_empty
+    end
+
+    it "睡眠モードでなくても手動の操作は受け付ける" do
+      driver = Driver.new
+      driver.usecase.sleeping = -> { false }
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.floor -= 0.42
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
+    end
+
+    it "高さが変わっていなければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    it "下限より小さいずれは書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.03)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    it "上限より大きいずれは書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 4.0)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::OutOfRange]
+      driver.repository.writes.should be_empty
+    end
+
+    it "復帰してから設定の時間が過ぎるまでは判定しない" do
+      driver = Driver.new(settle: 5.seconds)
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(4.seconds)
+      driver.usecase.history.should be_empty
+      driver.usecase.phase.should eq Height::Usecase::Phase::Settling
+
+      driver.run(2.seconds)
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+    end
+
+    # 待っている間の高さを元の高さとして覚えると、ずれたままの高さへ「戻す」ことになる。
+    it "落ち着く前にまた失っても、最初のロスト前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(1.second)
+      driver.lose_for(3.seconds)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "書き直した高さを次のロストの元の高さに混ぜない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(10.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected, Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.3, 1e-4)
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "書き直しても戻らなければ、回数の上限で打ち切る" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.ignore_write = true
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(30.seconds)
+
+      corrected = Array.new(Height::Usecase::MAX_ATTEMPTS, Height::Outcome::Corrected)
+      driver.outcomes.should eq corrected + [Height::Outcome::GaveUp]
+      driver.repository.writes.size.should eq Height::Usecase::MAX_ATTEMPTS
+      driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+
+    it "基準位置を読めなければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.unreadable = true
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::WriteFailed]
+      driver.repository.writes.should be_empty
+    end
+
+    # 異常な値へ差分を足して書くと、その値を確定させることになる。
+    it "読んだ基準位置が異常な値なら書かない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.zero_pose_override = Height::ZeroPose.new(StaticArray(Float32, 12).new(0_f32))
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::WriteFailed]
+      driver.repository.writes.should be_empty
+    end
+
+    it "確定に失敗したら、書き直したとは記録しない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.fail_write = true
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::WriteFailed]
+    end
+
+    # 起動の直後は、初期化で基準位置と HMD の位置が飛ぶ。
+    it "つないだ直後のロストは扱わない" do
+      driver = Driver.new
+      driver.run(5.seconds)
+
+      driver.lose_for(5.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.usecase.history.should be_empty
+      driver.repository.writes.should be_empty
+    end
+
+    it "ロストの前に高さを測れていなければ書かない" do
+      driver = Driver.new
+      driver.run(Height::Usecase::STARTUP_GRACE)
+      # 待ちが明けてから、位置が溜まる前に失う。
+      driver.run(300.milliseconds)
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::NoBaseline]
+      driver.repository.writes.should be_empty
+    end
+
+    it "SteamVR へつなぎ直したら、前の起動で測った高さを使わない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.session = 2_i64
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.usecase.history.should be_empty
+      driver.repository.writes.should be_empty
+    end
+
+    it "姿勢が有効なままトラッキング結果だけが変わるロストも検知する" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.pose_valid.should be_true
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+    end
+
+    it "姿勢が無効になるロストも検知する" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.pose_valid = false
+      driver.run(10.seconds)
+      driver.repository.floor -= 0.42
+      driver.repository.pose_valid = true
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+    end
+
+    it "トラッキングを失う直前に崩れた位置を、元の高さに使わない" do
+      driver = Driver.new
+      driver.warm_up
+
+      # 失う直前の 0.5 秒だけ、位置が大きく外れる。
+      driver.repository.head = Height::Position.new(0.0, 2.5, 0.0)
+      driver.run(500.milliseconds)
+      driver.repository.head = Height::Position.new(0.0, 1.0, 0.0)
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.42, 1e-4)
+    end
+
+    it "履歴は上限の件数までしか持たない" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+
+      (Height::Usecase::HISTORY_LIMIT + 3).times do
+        driver.lose_for(1.second)
+        driver.run(4.seconds)
+      end
+
+      driver.usecase.history.size.should eq Height::Usecase::HISTORY_LIMIT
+    end
+  end
+
+  describe "#settings=" do
+    it "設定が変わったら測りかけの状態を捨てる" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.lose
+      driver.run(1.second)
+      driver.usecase.phase.should eq Height::Usecase::Phase::Lost
+
+      driver.usecase.settings = Height::Settings.new(Height::Mode::Observe)
+
+      driver.usecase.phase.should eq Height::Usecase::Phase::Idle
+    end
+
+    it "同じ設定を入れ直しても状態を保つ" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.usecase.settings = driver.usecase.settings
+
+      driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+  end
+
+  describe "#remember と #restore" do
+    it "覚えた高さへ戻す" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+
+      remembered = driver.usecase.remember
+      remembered.outcome.should eq Height::ManualOutcome::Remembered
+      remembered.value.should be_close(1.0, 1e-6)
+
+      driver.repository.floor -= 0.42
+      restored = driver.usecase.restore
+
+      restored.outcome.should eq Height::ManualOutcome::Restored
+      restored.value.should be_close(0.42, 1e-4)
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "復帰後の待ちの間に手動で戻したら、自動の判定で書き直さない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      # 覚えた高さ 1.0 m より低い 0.8 m で寝ている間にロストし、復帰後は 1.2 m に見える。
+      driver.repository.floor += 0.2
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.4)
+      driver.run(500.milliseconds)
+      driver.usecase.phase.settling?.should be_true
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
+      driver.usecase.phase.tracking?.should be_true
+      driver.run(5.seconds)
+
+      driver.seen_height.should be_close(1.0, 1e-4)
+      driver.outcomes.should be_empty
+    end
+
+    it "動かさない設定でも手動の操作は受け付ける" do
+      driver = Driver.new(mode: Height::Mode::Off)
+      driver.warm_up
+
+      driver.usecase.remember
+      driver.repository.floor -= 0.42
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
+    end
+
+    it "覚えていなければ、直近のロストの前にあった高さへ戻す" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "戻す先が無ければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::NothingRemembered
+      driver.repository.writes.should be_empty
+    end
+
+    it "高さが変わっていなければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::AlreadyThere
+      driver.repository.writes.should be_empty
+    end
+
+    it "上限を超える差は戻さない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.floor -= 4.0
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::OutOfRange
+      driver.repository.writes.should be_empty
+    end
+
+    it "トラッキングを失っている間は覚えも戻しもしない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.lose
+
+      driver.usecase.remember.outcome.should eq Height::ManualOutcome::NotTracked
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::NotTracked
+    end
+
+    it "SteamVR につながっていなければ覚えない" do
+      driver = Driver.new
+      driver.repository.available = false
+
+      driver.usecase.remember.outcome.should eq Height::ManualOutcome::NotTracked
+    end
+
+    it "書けなかったら戻したとは返さない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.floor -= 0.42
+      driver.repository.fail_write = true
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::WriteFailed
+    end
+
+    # 戻す前の位置が窓に残ると、次のロスト前の高さに古い高さが混ざる。
+    it "手動で戻した直後のロストでも、戻した後の高さを元にする" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.floor -= 0.42
+      driver.run(3.seconds)
+      driver.usecase.restore
+      driver.run(3.seconds)
+
+      driver.lose_for(10.seconds, shift: 0.2)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.2, 1e-4)
+    end
+  end
+end

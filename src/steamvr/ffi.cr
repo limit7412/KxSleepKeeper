@@ -31,6 +31,32 @@ module SteamVR
     ERROR_NO_SERVER_FOR_BACKGROUND_APP = 121
     # EVREventType_VREvent_Quit
     EVENT_QUIT = 700
+    # ETrackingUniverseOrigin_TrackingUniverseStanding
+    TRACKING_UNIVERSE_STANDING = 1
+    # k_unTrackedDeviceIndex_Hmd
+    TRACKED_DEVICE_INDEX_HMD = 0_u32
+
+    # HmdMatrix34_t。float m[3][4] を行優先で並べた 12 要素である。
+    struct HmdMatrix34
+      m : Float32[12]
+    end
+
+    # HmdVector3_t
+    struct HmdVector3
+      v : Float32[3]
+    end
+
+    # TrackedDevicePose_t（80 バイト）
+    #
+    # 末尾の 2 つは C の bool である。大きさを 1 バイトに固定するため UInt8 で宣言する。
+    struct TrackedDevicePose
+      device_to_absolute_tracking : HmdMatrix34
+      velocity : HmdVector3
+      angular_velocity : HmdVector3
+      tracking_result : Int32
+      pose_is_valid : UInt8
+      device_is_connected : UInt8
+    end
 
     # VREvent_t は openvr_capi.h で 4 バイト境界に詰められている。
     # data の中身は使わないため、大きさだけを合わせたバイト列として宣言する。

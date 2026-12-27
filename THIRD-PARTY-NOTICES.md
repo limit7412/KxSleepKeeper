@@ -25,6 +25,16 @@ Crystal 自体が同梱する Boehm GC（MIT 系のライセンス）と PCRE2�
 
 HTTP の応答の展開に使う。Crystal の Windows 配布物が同梱するものを静的リンクしている。
 
+## ovr_overlaykit_cr
+
+- ライセンス: MIT License
+- https://github.com/limit7412/ovr_overlaykit_cr
+
+SteamVR のダッシュボードへ出す画面の下の層（描画、IVROverlay への接続、レーザーの入力）に用いる。
+ソースを取り込んでビルドする。
+このライブラリは Fluent UI System Icons と Fluent UI の設計の値（どちらも MIT License、Microsoft）を写したコードを含む。
+詳細はライブラリの THIRD-PARTY-NOTICES.md を参照する。
+
 ## OpenVR SDK
 
 - ライセンス: BSD 3-Clause License
@@ -40,7 +50,7 @@ KxSleepKeeper は OpenVR のヘッダに記述された関数テーブルの構�
 - ライセンス: MIT License
 - https://github.com/limit7412/KxNotifyUtils
 
-常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、更新、ビルドとリリースの手順）を移植している。
+常駐アプリの骨組み（トレイ、設定、ログ、SteamVR 連携、更新、OyasumiVR 連携、XSOverlay への通知、ビルドとリリースの手順）を移植している。
 
 ## KxSleepKeeper
 

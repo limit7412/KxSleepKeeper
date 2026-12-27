@@ -57,6 +57,17 @@ describe Runtime::Scheduler do
     end
   end
 
+  describe "#poll_height?" do
+    it "起動した直後に 1 回、その後は間隔が空くたびに 1 回だけ真を返す" do
+      scheduler, _ = build
+      now = Time.instant + 1.second
+
+      scheduler.poll_height?(now).should be_true
+      scheduler.poll_height?(now + 10.milliseconds).should be_false
+      scheduler.poll_height?(now + Runtime::Scheduler::HEIGHT_POLL_INTERVAL).should be_true
+    end
+  end
+
   describe "#check_update?" do
     it "間隔が空くたびに 1 回だけ真を返す" do
       scheduler, _ = build
