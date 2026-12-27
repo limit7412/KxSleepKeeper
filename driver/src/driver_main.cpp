@@ -103,9 +103,12 @@ bool Adjust(uint32_t which, const vr::DriverPose_t& pose, vr::DriverPose_t* out)
   const bool valid = pose.poseIsValid && pose.deviceIsConnected;
   const Transform world_from_driver{ToQuat(pose.qWorldFromDriverRotation), ToVec(pose.vecWorldFromDriverTranslation)};
   const Transform live = WorldPose(pose);
+  // 向きを測る点には、基準点から頭までのずれを含める。トラッカーではこのずれは 0 である。
+  const Vec3 observed = kxsk::observed_position(world_from_driver, ToQuat(pose.qRotation), ToVec(pose.vecPosition),
+                                                ToVec(pose.vecDriverFromHeadTranslation));
 
   AcquireSRWLockExclusive(&g_lock);
-  g_core.observe(which, live.translation, valid, now);
+  g_core.observe(which, observed, valid, now);
   const kxsk::Correction correction = g_core.correction(which, now);
   bool adjusted = false;
 

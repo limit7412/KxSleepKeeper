@@ -280,6 +280,74 @@ void test_release_is_continuous() {
   }
 }
 
+// 重みが半端な距離で、向きが基準の反対側をまたいでも、腰が跳ばないこと。
+void test_partial_weight_is_continuous() {
+  AnchorCore core;
+  const double degree = kPi / 180.0;
+  // 頭と腰の水平の距離を 0.30 m にする。重みは 0 と 1 の間になる。
+  const auto body = [&](double angle) {
+    Body b = lying(angle);
+    b.hips = b.head + rotate(yaw_quat(angle), {0.0, 0.0, 0.3});
+    return b;
+  };
+  observe(core, body(0.0), 0.0);
+  core.heartbeat(0.0);
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0) == AnchorError::None);
+
+  Vec3 previous;
+  bool have_previous = false;
+  for (int i = 0; i <= 40; ++i) {
+    const double now = 0.01 * (i + 1);
+    const Body b = body((170.0 + 0.5 * i) * degree);
+    observe(core, b, now);
+    core.heartbeat(now);
+    const Vec3 hips = corrected(core, kHips, b.hips, now);
+    CHECK(core.stage1().weight > 0.0 && core.stage1().weight < 1.0);
+    if (have_previous) {
+      const double dx = hips.x - previous.x;
+      const double dz = hips.z - previous.z;
+      CHECK(std::sqrt(dx * dx + dz * dz) < 0.02);
+    }
+    previous = hips;
+    have_previous = true;
+  }
+}
+
+// 重みが 1 のときは角度を畳み直すので、体が何周か回っても余計な回転が残らないこと。
+void test_full_weight_does_not_accumulate_turns() {
+  AnchorCore core;
+  observe(core, lying(0.0), 0.0);
+  core.heartbeat(0.0);
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0) == AnchorError::None);
+
+  const double degree = kPi / 180.0;
+  double now = 0.0;
+  for (int i = 1; i <= 72; ++i) {
+    now = 0.01 * i;
+    observe(core, lying(10.0 * i * degree), now);
+    core.heartbeat(now);
+    core.correction(kHips, now);
+  }
+  // 2 周して元の向きへ戻った。補正は 0 でなければならない。
+  CHECK(close_to(core.stage1().correction, 0.0, 1e-6));
+  CHECK(close_to(core.stage2().correction, 0.0, 1e-6));
+}
+
+// 頭の位置は、追跡の基準点ではなく、頭までのずれを足した点で測ること。
+void test_observed_position_includes_local_offset() {
+  const Transform world_from_driver{yaw_quat(0.5), {1.0, 0.0, 2.0}};
+  const Vec3 offset{0.0, 0.0, 0.1};
+  // 頭の点を原点に保ったまま、機器を 90 度回す。基準点は頭のまわりを動く。
+  const Quat before = yaw_quat(0.0);
+  const Quat after = yaw_quat(kPi / 2.0);
+  const Vec3 head{0.2, 1.5, -0.3};
+  const Vec3 a = observed_position(world_from_driver, before, head - rotate(before, offset), offset);
+  const Vec3 b = observed_position(world_from_driver, after, head - rotate(after, offset), offset);
+  CHECK(close_to(a.x, b.x) && close_to(a.y, b.y) && close_to(a.z, b.z));
+  const Vec3 expected = world_from_driver.translation + rotate(world_from_driver.rotation, head);
+  CHECK(close_to(a.x, expected.x) && close_to(a.z, expected.z));
+}
+
 void test_watchdog_releases() {
   AnchorCore core;
   observe(core, lying(0.0), 0.0);
@@ -393,6 +461,9 @@ int main() {
   test_stale_head_stops_correction();
   test_release_fades_out();
   test_release_is_continuous();
+  test_partial_weight_is_continuous();
+  test_full_weight_does_not_accumulate_turns();
+  test_observed_position_includes_local_offset();
   test_watchdog_releases();
   test_freeze();
   test_protocol();

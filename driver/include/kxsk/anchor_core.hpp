@@ -119,6 +119,29 @@ inline Transform rotate_about(Transform t, Vec3 pivot, double angle) noexcept {
   return {normalize(multiply(r, t.rotation)), pivot + rotate(r, t.translation - pivot)};
 }
 
+// 機器の、向きを測る点の世界での位置。
+//
+// ドライバが報告する位置は、IMU などの追跡の基準点のものである。HMD では、そこから頭までの
+// ずれ（local_offset）が別に付く。基準点のままで測ると、頭を回しただけで基準点が弧を描いて動き、
+// 体の向きが変わったものとして補正してしまう。
+// world_from_driver はドライバの空間から世界への変換、rotation と position はドライバの空間での姿勢である。
+inline Vec3 observed_position(Transform world_from_driver, Quat rotation, Vec3 position, Vec3 local_offset) noexcept {
+  return world_from_driver.translation +
+         rotate(world_from_driver.rotation, position + rotate(rotation, local_offset));
+}
+
+// 境目をまたいでも途切れない角度の差。
+//
+// wrap_angle の結果は ±π の境目で 2π 変わる。重みが 1 なら、どちら側も同じ回転なので何も起きない。
+// 重みが 0 と 1 の間だと、重みを掛けた後の回転が境目の両側で食い違い、機器が跳ぶ。
+// このため重みが半端な間は、前の値に近い側の表し方を選び続ける。
+// 重みが 1 か 0 のときは -π から π へ畳み直す。そこでは畳んでも見た目が変わらず、
+// 畳まずにいると、体が何周か回った後に周の数ぶんの余計な回転が残る。
+inline double continuous_angle(double difference, double previous, bool has_previous, double scale) noexcept {
+  if (!has_previous || scale >= 1.0 || scale <= 0.0) return wrap_angle(difference);
+  return previous + wrap_angle(difference - previous);
+}
+
 // 固定の方式。
 enum class Mode : std::uint32_t {
   // 固定しない。
@@ -241,6 +264,8 @@ class AnchorCore {
     state_ = State::Anchored;
     stage1_ = {};
     stage2_ = {};
+    has_offset1_ = false;
+    has_offset2_ = false;
     stage1_.reference = heading(head_position, hips);
     Vec3 feet;
     has_reference2_ = centroid(roles_, Role::Foot, now, &feet);
@@ -374,7 +399,9 @@ class AnchorCore {
     // 解除の重み gain は、2 段とも角度を決めた後で掛ける。
     // gain を掛けた 1 段目から 2 段目を求めると、解除の途中で 2 段目の差が ±π の境目をまたぎ、
     // 回る向きが反転して足が跳ぶ。
-    const double full1 = wrap_angle(stage1_.reference - stage1_.current) * stage1_.weight;
+    offset1_ = continuous_angle(stage1_.reference - stage1_.current, offset1_, has_offset1_, stage1_.weight * gain);
+    has_offset1_ = true;
+    const double full1 = offset1_ * stage1_.weight;
     stage1_.correction = full1 * gain;
 
     // 2 段目。腰から見た足の向きを、固定した時点の向きへ戻す。
@@ -387,7 +414,10 @@ class AnchorCore {
     pivot2_ = head_position + rotate(yaw_quat(stage1_.correction), hips - head_position);
     stage2_.current = heading(hips, feet);
     stage2_.weight = distance_weight(horizontal_distance(hips, feet));
-    stage2_.correction = wrap_angle(stage2_.reference - (stage2_.current + full1)) * stage2_.weight * gain;
+    offset2_ = continuous_angle(stage2_.reference - (stage2_.current + full1), offset2_, has_offset2_,
+                                stage2_.weight * gain);
+    has_offset2_ = true;
+    stage2_.correction = offset2_ * stage2_.weight * gain;
   }
 
   Observation observations_[kMaxDevices] = {};
@@ -397,6 +427,11 @@ class AnchorCore {
   State state_ = State::Idle;
   Stage stage1_;
   Stage stage2_;
+  // 重みを掛ける前の、各段の角度の差。境目をまたいでも途切れないように、前の値を持つ。
+  double offset1_ = 0.0;
+  double offset2_ = 0.0;
+  bool has_offset1_ = false;
+  bool has_offset2_ = false;
   bool has_reference2_ = false;
   Vec3 pivot1_;
   Vec3 pivot2_;
