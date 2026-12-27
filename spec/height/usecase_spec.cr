@@ -99,6 +99,46 @@ describe Height::Usecase do
       driver.usecase.phase.should eq Height::Usecase::Phase::Idle
     end
 
+    it "睡眠モードでなければ、戻す量を記録して何も書かない" do
+      driver = Driver.new
+      driver.usecase.sleeping = -> { false }
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::NotSleeping]
+      driver.repository.writes.should be_empty
+    end
+
+    # ロストの間に起きた場合、見える高さの差は頭が動いたぶんである。
+    it "ロストの間に睡眠モードが切れたら書かない" do
+      driver = Driver.new
+      asleep = true
+      driver.usecase.sleeping = -> { asleep }
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(10.seconds)
+      asleep = false
+      driver.repository.floor -= 0.42
+      driver.repository.regain
+      driver.run(5.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::NotSleeping]
+      driver.repository.writes.should be_empty
+    end
+
+    it "睡眠モードでなくても手動の操作は受け付ける" do
+      driver = Driver.new
+      driver.usecase.sleeping = -> { false }
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.floor -= 0.42
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
+    end
+
     it "高さが変わっていなければ書かない" do
       driver = Driver.new
       driver.warm_up

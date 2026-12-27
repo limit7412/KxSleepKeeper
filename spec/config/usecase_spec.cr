@@ -217,6 +217,22 @@ describe Config::Usecase do
     end
   end
 
+  describe "#validate（睡眠モード）" do
+    it "OyasumiVR 連携は既定で使わない" do
+      Config::Root.default.sleep.oyasumivr.enabled.should be_false
+    end
+
+    it "範囲の外の sleep.oyasumivr.poll_interval_s を弾く" do
+      target, _ = usecase
+
+      [0, 61].each do |seconds|
+        root = Config::Root.default
+        root.sleep.oyasumivr.poll_interval_s = seconds
+        target.validate(root).map(&.message).any?(&.includes?("poll_interval_s")).should be_true
+      end
+    end
+  end
+
   # アプリ自身が書き込む記録（SteamVR の登録）の書き戻し。
   # 利用者の操作を伴わずに走るため、外部の編集を巻き込まないことが要る。
   describe "#record" do

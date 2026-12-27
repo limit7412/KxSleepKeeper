@@ -6,6 +6,8 @@ require "./config/usecase"
 require "./error/usecase"
 require "./height/openvr_repository"
 require "./height/usecase"
+require "./oyasumivr/models"
+require "./oyasumivr/repository"
 require "./runtime/i18n"
 require "./runtime/logging"
 require "./runtime/paths"
@@ -117,6 +119,13 @@ module KxSleepKeeper
       # 覚えてある結末がどのチャンネルのものか。今の設定と突き合わせるために持つ。
       @update_last_channel = nil.as(String?)
       @height = Height::Usecase.new(Height::OpenVRRepository.new(@openvr))
+      # 睡眠中かを読む先。使うかどうかは apply で設定から決める。
+      @oyasumivr = OyasumiVR::Repository.new(OyasumiVR::NetworkClient.new)
+      # 連携を使っている間は、睡眠モードのときだけ高さを自動で戻す。
+      # 見つけていない間と読めていない間は戻さない。起きているのに戻すほうが害が大きい。
+      @height.sleeping = -> { !@oyasumivr.enabled? || @oyasumivr.state.asleep? }
+      # 直近に見た連携の状態。変わったときだけログへ書くために持つ。
+      @oyasumivr_status = OyasumiVR::Status::Disabled
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -233,6 +242,7 @@ module KxSleepKeeper
     private def apply(root : ::Config::Root) : Nil
       Runtime::Logging.setup(@log_backend, root.log_level)
       @height.settings = height_settings(root.height)
+      @oyasumivr.configure(root.sleep.oyasumivr.enabled, root.sleep.oyasumivr.poll_interval_s.seconds)
       # 起動時の 1 回目の確認はここで走る。チャンネルを変えたときも確かめ直す。
       # 直前の結果は別のチャンネルのものであり、次の確認までメニューに残すわけにはいかない。
       check_update unless @update.checked?(root.update.channel)
@@ -900,6 +910,21 @@ module KxSleepKeeper
       end
     end
 
+    # 睡眠モードの切り替わりをログへ残す。
+    # 高さを戻さなかった理由を後から追うときに、その時点で睡眠モードだったかが要る。
+    private def log_oyasumivr_status : Nil
+      status = @oyasumivr.status
+      return if status == @oyasumivr_status
+
+      @oyasumivr_status = status
+      case status
+      in .disabled?  then Log.info { "OyasumiVR 連携: 使わない" }
+      in .not_found? then Log.info { "OyasumiVR 連携: OyasumiVR を見つけていない" }
+      in .connected? then Log.info { "OyasumiVR 連携: 睡眠モードは切れている" }
+      in .asleep?    then Log.info { "OyasumiVR 連携: 睡眠モードに入っている" }
+      end
+    end
+
     # 高さの手動の操作の結末を知らせる。
     # 押した人へは必ず返す。黙ると無反応と区別が付かない。
     private def notify_height(result : Height::ManualResult) : Nil
@@ -981,6 +1006,8 @@ module KxSleepKeeper
       retry_records if @scheduler.retry_record?
       check_update if @scheduler.check_update?
       @scheduler.step
+      @oyasumivr.tick
+      log_oyasumivr_status
       @errors.guard("error.height_poll") { @height.step } if @scheduler.poll_height?
       # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
       # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。

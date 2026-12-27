@@ -69,6 +69,13 @@ module Height
 
     private record Sample, at : Time::Instant, position : Position
 
+    # 自動で書き直してよいかを問うフック。composition root が睡眠モードの状態を差し込む。
+    #
+    # 判定のたびに問う。ロストの間に起きて睡眠モードを切った場合、
+    # 復帰後に見える高さの差は頭が動いたぶんであり、直すわけにはいかない。
+    # 手動の操作はこれを問わない。利用者がその場で選んだ操作である。
+    property sleeping : Proc(Bool) = -> { true }
+
     def initialize(@repository : Repository, @settings : Settings = Settings.new, @clock : Proc(Time) = -> { Time.local })
       @window = [] of Sample
       @session = 0_i64
@@ -258,6 +265,11 @@ module Height
         return
       end
 
+      unless @sleeping.call
+        finish(Outcome::NotSleeping, delta, horizontal)
+        return
+      end
+
       if @attempts >= MAX_ATTEMPTS
         finish(Outcome::GaveUp, delta, horizontal)
         return
@@ -294,6 +306,8 @@ module Height
         Log.info { "復帰した。高さがずれているが、観察だけの設定のため書き込まない: #{detail}" }
       in .corrected?
         Log.info { "復帰した。高さを戻した（#{@attempts} 回目）: #{detail}" }
+      in .not_sleeping?
+        Log.info { "復帰した。高さがずれているが、睡眠モードではないため書き込まない: #{detail}" }
       in .out_of_range?
         Log.warn { "復帰した。ずれが上限 #{@settings.max_correction} m を超えているため書き込まない: #{detail}" }
       in .no_baseline?

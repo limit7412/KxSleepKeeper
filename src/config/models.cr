@@ -71,6 +71,31 @@ module Config
     end
   end
 
+  # OyasumiVR 連携の設定。
+  class SleepOyasumiVR
+    include JSON::Serializable
+
+    # 有効にすると、OyasumiVR の睡眠モードの間だけ高さを自動で戻す。
+    property enabled : Bool = false
+
+    # 睡眠モードを読みに行く間隔。
+    # 切り替えに追従するまでの遅れはこの長さまでになる。
+    property poll_interval_s : Int32 = 5
+
+    def initialize
+    end
+  end
+
+  # 睡眠中かを判断する入力の設定。入力ごとに項目を持つ。
+  class SleepSection
+    include JSON::Serializable
+
+    property oyasumivr : SleepOyasumiVR = SleepOyasumiVR.new
+
+    def initialize
+    end
+  end
+
   # 設定ファイル全体。
   #
   # 機能ごとの設定は、機能を足すときにセクションとして足す。
@@ -81,6 +106,7 @@ module Config
     property steamvr : SteamVRSection = SteamVRSection.new
     property update : UpdateSection = UpdateSection.new
     property height : HeightSection = HeightSection.new
+    property sleep : SleepSection = SleepSection.new
     property log_level : String = "info"
     # UI の言語。"auto" は OS の表示言語に従う。反映は次回の起動時である。
     property language : String = "auto"
