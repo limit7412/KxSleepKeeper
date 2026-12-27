@@ -280,6 +280,18 @@ module Runtime
       end
     end
 
+    # 出しているメニューを閉じる。出していなければ何もしない。
+    #
+    # メニューを出している間、TrackPopupMenu は選択かキャンセルまで戻らず、主ループへ帰れない。
+    # その間に終了が決まった場合（SteamVR の終了など）は、ここで閉じて主ループへ戻す。
+    # 閉じないと、利用者がメニューを閉じるまでプロセスと OpenVR の接続が残る。
+    #
+    # 閉じたメニューは何も選ばれなかったものとして戻るので、項目の操作は走らない。
+    def close_menu : Nil
+      return unless @menu_open
+      LibWin32.end_menu
+    end
+
     private def append(menu : LibWin32::Handle, command : Command, label : String, enabled = true) : Nil
       flags = LibWin32::MF_STRING
       flags |= LibWin32::MF_GRAYED unless enabled

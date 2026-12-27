@@ -127,6 +127,8 @@ module Runtime
     fun create_popup_menu = CreatePopupMenu : Handle
     fun append_menu_w = AppendMenuW(menu : Handle, flags : UInt32, id : UInt64, item : UInt16*) : Int32
     fun destroy_menu = DestroyMenu(menu : Handle) : Int32
+    # 呼び出したスレッドが出しているメニューを閉じる。
+    fun end_menu = EndMenu : Int32
     fun track_popup_menu = TrackPopupMenu(
       menu : Handle, flags : UInt32, x : Int32, y : Int32,
       reserved : Int32, hwnd : Handle, rect : Void*,

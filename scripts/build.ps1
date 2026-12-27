@@ -102,7 +102,6 @@ try {
       (Join-Path $PWD $resourceScript), $rc, (New-Object System.Text.UTF8Encoding $false))
 
     Write-Host "リソースへ埋めたバージョン: $Version (数値は $numeric)"
-    $env:KXSLEEPKEEPER_VERSION = $Version
   }
 
   Write-Host "==> リソースをコンパイルする"
@@ -135,7 +134,28 @@ Write-Host "link flags: $linkFlags"
 # zlib1.dll などを要求する exe になる。
 $arguments = @("build", "src/main.cr", "-o", $Output, "--static", "--link-flags", $linkFlags)
 if (-not $DebugBuild) { $arguments += @("--release", "--no-debug") }
-crystal @arguments
-Assert-LastExitCode "本体のビルド"
+
+# 本体へ埋めるバージョンは、コンパイルの間だけ環境変数で渡し、済んだら元へ戻す。
+#
+# 環境変数は PowerShell のセッションに残る。入れたままにすると、同じセッションで次に
+# -Version 無しでビルドしたときに、リソースは既定値なのに本体だけ前回の版を名乗る。
+# -Version が空のときは変数を外してからコンパイルする。呼び出し元のセッションに
+# 値が残っていても、引数どおり既定値でビルドするためである。
+$previousVersion = $env:KXSLEEPKEEPER_VERSION
+try {
+  if ($Version -ne "") {
+    $env:KXSLEEPKEEPER_VERSION = $Version
+  } else {
+    Remove-Item Env:KXSLEEPKEEPER_VERSION -ErrorAction SilentlyContinue
+  }
+  crystal @arguments
+  Assert-LastExitCode "本体のビルド"
+} finally {
+  if ($null -ne $previousVersion) {
+    $env:KXSLEEPKEEPER_VERSION = $previousVersion
+  } else {
+    Remove-Item Env:KXSLEEPKEEPER_VERSION -ErrorAction SilentlyContinue
+  }
+}
 
 Write-Host "==> 完成: $Output"

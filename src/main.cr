@@ -285,6 +285,9 @@ module KxSleepKeeper
       retry_steamvr if steamvr_retry_needed?
       retry_records if @scheduler.retry_record?
       @scheduler.step
+      # メニューを出している最中に SteamVR が終了した場合、主ループは TrackPopupMenu の中で
+      # 止まっており、終了の判定まで戻れない。メニューを閉じて戻す。
+      @tray.close_menu if @scheduler.quit_requested?
       # 他のファイバへ実行を渡す。
       Fiber.yield
     end
