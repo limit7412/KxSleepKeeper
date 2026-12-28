@@ -24,6 +24,21 @@ module Dashboard
   # 直近の記録の 1 行。label は記録の種類を表す短い文字列である。
   record Row, at : Time, label : String, label_tone : Tone, text : String
 
+  # 設定画面の行（Setting）、タブ（SettingsTab）、下の帯（SettingsBar）の型は、ライブラリのものを使う（overlaykit.cr）。
+
+  # 下の帯のボタンのうち、画面の進め方（usecase.cr）も知っている名前。
+  # 保存は設定画面の中身（settings.cr）が受け、取り消しは、保存せずに戻るときに画面の進め方が頼む。
+  SETTINGS_SAVE    = "action.save"
+  SETTINGS_DISCARD = "action.discard"
+
+  # 画面のどのページを出しているか。
+  enum Page
+    # 状態と直近の記録。
+    Status
+    # 設定。
+    Settings
+  end
+
   # 画面へ出す、ある時点の内容。同じ値なら同じ画面になる。
   #
   # 文字列は言語を選んだあとのもので、画面（view.cr）はここにある文字列をそのまま描く。
@@ -34,5 +49,8 @@ module Dashboard
     buttons : Array(Button),
     # ボタンを押した結末。無ければ空にする。
     notice : String,
-    rows : Array(Row)
+    rows : Array(Row),
+    # 設定画面に並べるタブ。空なら設定のボタンを出さない。
+    settings : Array(SettingsTab) = [] of SettingsTab,
+    settings_bar : SettingsBar = SettingsBar.new
 end

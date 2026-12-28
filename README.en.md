@@ -17,6 +17,7 @@ Neither has been verified on a real SteamVR setup yet.
 - Records the height shift when the HMD loses tracking and recovers. With a config change, it restores the original height
 - Reads the OyasumiVR sleep mode and restores the height only while sleep mode is on
 - Shows a tab in the SteamVR dashboard with the status and recent records. You can remember and restore the height from there
+- Lets you change the settings from the settings page of the same tab without taking off the HMD
 - Keeps the direction of the Standable hip and foot trackers at the direction they had when locked (requires registering a SteamVR driver)
 - Toggles the lock with a long press on the controllers and reports the result with haptics
 - Shows an arrow at your feet for a few seconds when the lock is set
@@ -27,7 +28,6 @@ Neither has been verified on a real SteamVR setup yet.
 
 The following are planned.
 
-- Settings in the SteamVR dashboard
 - Registering the driver from the tray menu
 
 ## Requirements

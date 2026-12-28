@@ -5,6 +5,7 @@ module Dashboard
   # 画面を描く。
   #
   # 描くだけで状態は持たない。同じ入力からは同じ画面ができる。
+  # ページは 2 つある。状態のページと、設定のページ（view_settings.cr）である。
   # 描くのと同時に、押せる場所の一覧を返す。押されたときの処理は usecase.cr が行う。
   class View
     WIDTH  = 1024
@@ -50,17 +51,30 @@ module Dashboard
     # 長い文字列を枠へ収めるとき、ここまでは字を小さくする。それでも収まらなければ末尾を「…」で切る。
     MIN_FIT_RATIO = 0.72
 
-    # 文字は translate を通して引く。引くのは画面の枠の文言（見出し、記録が無いとき）だけである。
+    # 文字は translate を通して引く。引くのは画面の枠の文言（見出し、記録が無いとき、設定のページの部品）だけである。
     def initialize(@translate : Proc(String, String))
     end
 
-    def render(canvas : Canvas, snapshot : Snapshot) : Array(Hit)
+    # tab は設定のページで開くタブの名前である。無いか、その名前のタブが無ければ、先頭のタブを開く。
+    # scroll は、そのタブの何枚目を出すか（0 から）、notice は下の帯へ出す文である。
+    # inner は、設定のページの「中で送れる欄」の何行目から出すか（0 から）である。
+    def render(
+      canvas : Canvas, snapshot : Snapshot, page : Page = Page::Status, tab : String? = nil,
+      scroll : Int32 = 0, notice : String = "", inner : Int32 = 0,
+    ) : Array(Hit)
       canvas.clear(BACKGROUND)
+      # 設定のページを描かない画面では、前に描いた欄の様子を残さない。
+      settings_page.forget
       hits = [] of Hit
-      header(canvas, snapshot)
-      cards(canvas, snapshot)
-      buttons(canvas, snapshot, hits)
-      recent(canvas, snapshot)
+      # 設定の項目が無いのに設定のページを頼まれたら、状態のページを出す。戻るボタンしか無い画面になる。
+      if page.settings? && !snapshot.settings.empty?
+        draw_settings(canvas, snapshot, hits, tab, scroll, notice, inner)
+      else
+        header(canvas, snapshot, hits)
+        cards(canvas, snapshot)
+        buttons(canvas, snapshot, hits)
+        recent(canvas, snapshot)
+      end
       hits
     end
 
@@ -79,11 +93,17 @@ module Dashboard
       end
     end
 
-    private def header(canvas : Canvas, snapshot : Snapshot) : Nil
+    # 見出しの右端には、設定のページを開くボタンを置く。補足はその左へ寄せる。
+    private def header(canvas : Canvas, snapshot : Snapshot, hits : Array(Hit)) : Nil
       canvas.text(MARGIN, 44.0, TITLE, TITLE_SIZE, TEXT, bold: true)
+      right = WIDTH - MARGIN
+      unless snapshot.settings.empty?
+        header_button(canvas, hits, t("dashboard.settings.open"), ACTION_OPEN_SETTINGS)
+        right -= HEADER_BUTTON_W + 16.0
+      end
       return if snapshot.note.empty?
 
-      canvas.text(WIDTH - MARGIN, 44.0, snapshot.note, SMALL_SIZE, MUTED, align: Align::Right)
+      canvas.text(right, 44.0, snapshot.note, SMALL_SIZE, MUTED, align: Align::Right)
     end
 
     # 札を横に並べ、幅を等分する。
@@ -169,3 +189,5 @@ module Dashboard
     end
   end
 end
+
+require "./view_settings"
