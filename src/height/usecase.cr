@@ -3,38 +3,55 @@ require "./models"
 require "./repository"
 
 module Height
-  # ロストの検知、復帰後の高さの判定、基準位置の書き直し。
+  # ロストの検知、復帰後の基準位置の判定、基準位置の書き直し。
   #
   # 流れは次のとおりである。
   #
-  # 1. トラッキングできている間、HMD の位置を短い窓に溜める。
-  # 2. トラッキングを失ったら、窓から「ロスト前の位置」を決めて固定する。
-  # 3. 復帰したら、設定の時間だけ待ってから「復帰後の位置」を測る。
-  # 4. 高さの差が下限と上限の間にあれば、差の分だけ基準位置を動かす。
-  # 5. 動かした後にもう一度測り、戻っていなければ回数の上限まで繰り返す。
+  # 1. トラッキングできている間、基準位置を短い窓に溜める。
+  # 2. トラッキングを失ったら、窓から「ロスト前の基準位置」を決めて固定する。
+  # 3. 復帰したら、設定の時間だけ待ってから基準位置を読む。
+  # 4. 高さの差が下限と上限の間にあれば、差の分だけ基準位置を戻す。
+  # 5. 戻した後にもう一度読み、戻っていなければ回数の上限まで繰り返す。
+  #
+  # 書き直すかどうかは基準位置の変化だけで決め、HMD の位置では決めない。
+  # ロストして復帰しただけで基準位置が変わっていなければ、HMD がどこに見えていても書かない。
+  # トラッキングが乱れると、基準位置は動かないまま HMD の位置だけが飛ぶことがある。
+  # それを基準位置で打ち消すと、乱れが収まった後にずれが残る。
+  #
+  # トラッキングできている間の基準位置の変化は、利用者の操作として受け入れる。
+  # ほかのアプリでプレイスペースを動かす操作と、意図しない変化とを区別できないためである。
+  #
+  # HMD の位置も溜めるが、使うのは手動で戻すときの戻し先とログだけである。
   #
   # 判断に使う時間と回数のうち、設定に出していないものは定数として持つ。
-  # どれも実機の記録で確かめた値ではない。
   class Usecase
     Log = ::Log.for("height")
 
     # SteamVR へつないでから、高さを測り始めるまでに待つ長さ。
     #
     # 起動の直後は、基準位置と HMD の位置が初期化で何度か飛ぶ。
-    # その間の値を「ロスト前の位置」に使うと、初期化の動きを高さのずれとして直してしまう。
+    # その間の値を「ロスト前の基準位置」に使うと、初期化の動きを高さのずれとして直してしまう。
     STARTUP_GRACE = 30.seconds
 
-    # 位置を溜める窓の長さ。
+    # 基準位置と HMD の位置を溜める窓の長さ。
     WINDOW = 3.seconds
 
-    # ロストの直前のうち、ロスト前の位置に使わない長さ。
+    # ロストの直前のうち、ロスト前の値に使わない長さ。
     #
-    # トラッキングを失う直前の位置は、既に崩れ始めていることがある。
-    # 窓のうち、ここより古い部分だけを使う。復帰後の位置を測るときの長さにも使う。
+    # 基準位置の読み直しが、ロストを検知する少し前に起きることがある。
+    # その値をロスト前の基準位置にすると、変わった後の高さを元の高さとして覚える。
+    # HMD の位置も、トラッキングを失う直前には既に崩れ始めていることがある。
+    # 窓のうち、ここより古い部分だけを使う。復帰後の値を見るときの長さにも使う。
     MARGIN = 1.second
 
-    # 位置を決めるのに要る最小の標本数。
+    # HMD の位置を決めるのに要る最小の標本数。
     MIN_SAMPLES = 5
+
+    # 基準位置が動いている最中と見なす差。
+    #
+    # 判定の直前の MARGIN の間にこれ以上動いていたら、止まるまで判定を待つ。
+    # 動いている途中の値と比べると、戻す量を誤る。
+    STABLE_EPSILON = 0.005
 
     # 1 回のロストについて書き直す回数の上限。
     #
@@ -70,11 +87,12 @@ module Height
     getter lost_count : Int32 = 0
 
     private record Sample, at : Time::Instant, position : Position
+    private record ZeroSample, at : Time::Instant, pose : ZeroPose
 
     # 自動で書き直してよいかを問うフック。composition root が睡眠モードの状態を差し込む。
     #
     # 判定のたびに問う。ロストの間に起きて睡眠モードを切った場合、
-    # 復帰後に見える高さの差は頭が動いたぶんであり、直すわけにはいかない。
+    # その後の基準位置の変化は利用者の操作でありうるので、直すわけにはいかない。
     # 手動の操作はこれを問わない。利用者がその場で選んだ操作である。
     property sleeping : Proc(Bool) = -> { true }
 
@@ -83,10 +101,15 @@ module Height
 
     def initialize(@repository : Repository, @settings : Settings = Settings.new, @clock : Proc(Time) = -> { Time.local })
       @window = [] of Sample
+      @zero_window = [] of ZeroSample
       @session = 0_i64
       @connected_at = nil.as(Time::Instant?)
-      # ロスト前の位置。復帰後の判定が済むまで固定する。
+      # ロスト前の基準位置。復帰後の判定が済むまで固定する。
+      @zero_baseline = nil.as(ZeroPose?)
+      # ロスト前の HMD の位置。ログへ出すために持つ。
       @baseline = nil.as(Position?)
+      # 直近の判定で見た HMD の高さの差。測れなかったら nil にする。
+      @hmd_delta = nil.as(Float64?)
       @lost_at = nil.as(Time::Instant?)
       @lost_for = Time::Span.zero
       @recovered_at = nil.as(Time::Instant?)
@@ -167,8 +190,6 @@ module Height
       return ManualResult.new(ManualOutcome::OutOfRange, delta) if delta.abs > @settings.max_correction
       return ManualResult.new(ManualOutcome::WriteFailed, delta) unless shift(delta)
 
-      # 書き直す前の位置は窓に残さない。残すと、次のロスト前の位置に古い高さが混ざる。
-      @window.clear
       settle_manually
       ManualResult.new(ManualOutcome::Restored, delta)
     end
@@ -176,11 +197,12 @@ module Height
     # 手動で高さを決めたら、復帰後の自動の判定を打ち切る。
     #
     # 落ち着くのを待っている間に手動で戻した場合、判定を残すと、
-    # ロスト前の高さとの差を見つけて、利用者が選んだ高さを書き直してしまう。
+    # ロスト前の基準位置との差を見つけて、利用者が選んだ高さを書き直してしまう。
     private def settle_manually : Nil
       return unless @phase.settling?
 
       @phase = Phase::Tracking
+      @zero_baseline = nil
       @baseline = nil
       @recovered_at = nil
       @attempts = 0
@@ -190,8 +212,10 @@ module Height
     private def reset : Nil
       @phase = Phase::Idle
       @window.clear
+      @zero_window.clear
       @connected_at = nil
       @session = 0_i64
+      @zero_baseline = nil
       @baseline = nil
       @lost_at = nil
       @recovered_at = nil
@@ -208,22 +232,33 @@ module Height
 
     private def start_tracking(now : Time::Instant, sample : HmdSample) : Nil
       @phase = Phase::Tracking
-      @window.clear
+      clear_windows
       push(now, sample)
     end
 
     private def push(now : Time::Instant, sample : HmdSample) : Nil
-      @window << Sample.new(now, sample.position)
       oldest = now - WINDOW
+      @window << Sample.new(now, sample.position)
       @window.reject! { |entry| entry.at < oldest }
+
+      # 使えない値は溜めない。溜めると、それをロスト前の基準位置として覚えることがある。
+      pose = @repository.zero_pose
+      @zero_window << ZeroSample.new(now, pose) if pose && pose.plausible?
+      @zero_window.reject! { |entry| entry.at < oldest }
+    end
+
+    private def clear_windows : Nil
+      @window.clear
+      @zero_window.clear
     end
 
     private def lose(now : Time::Instant, sample : HmdSample) : Nil
+      @zero_baseline = zero_pose_before(now - MARGIN)
       @baseline = position_between(now - WINDOW, now - MARGIN)
       @last_baseline_height = @baseline.try(&.y) || @last_baseline_height
       @lost_at = now
       @attempts = 0
-      @window.clear
+      clear_windows
       @phase = Phase::Lost
       @lost_count += 1
       Log.info { "HMD がトラッキングを失った (tracking result #{sample.tracking_result})" }
@@ -237,17 +272,17 @@ module Height
 
     # 落ち着くのを待っている間にまた失った。
     #
-    # ロスト前の位置は固定したままにする。待っている間の位置で置き換えると、
+    # ロスト前の基準位置は固定したままにする。待っている間の値で置き換えると、
     # ずれた後の高さを「元の高さ」として覚えることになる。
     private def lose_again(now : Time::Instant) : Nil
-      @window.clear
+      clear_windows
       @phase = Phase::Lost
       Log.debug { "落ち着く前にまたトラッキングを失った" }
     end
 
     private def wait_for_settle(now : Time::Instant) : Nil
       @recovered_at = now
-      @window.clear
+      clear_windows
       @phase = Phase::Settling
     end
 
@@ -256,22 +291,25 @@ module Height
       recovered_at = @recovered_at
       return if recovered_at && now - recovered_at < @settings.settle
 
-      current = position_between(now - MARGIN, now)
-      # 待つ長さが短い設定では、標本が足りないことがある。足りるまで待つ。
-      return unless current
-
-      judge(now, current)
+      judge(now)
     end
 
-    private def judge(now : Time::Instant, current : Position) : Nil
-      baseline = @baseline
-      unless baseline
+    private def judge(now : Time::Instant) : Nil
+      recent = @zero_window.select { |entry| entry.at >= now - MARGIN }.map(&.pose)
+      baseline = @zero_baseline
+      current = recent.last?
+      @hmd_delta = hmd_delta(now)
+      unless baseline && current
         finish(Outcome::NoBaseline)
         return
       end
 
-      delta = current.y - baseline.y
-      horizontal = current.horizontal_distance(baseline)
+      # 基準位置がまだ動いている。止まってから比べる。
+      return unless recent.all? { |pose| pose.lift_from(current).abs < STABLE_EPSILON }
+
+      # 原点が上がると低く見える。記録と書き直しは、見える高さの向きで扱う。
+      delta = -current.lift_from(baseline)
+      horizontal = current.horizontal_distance_from(baseline)
 
       if delta.abs < @settings.min_correction
         # 書き直した後の確認で戻っていた場合は、書き直したときに記録してある。
@@ -313,7 +351,7 @@ module Height
 
     # このロストについての判定を終え、位置を溜める段階へ戻る。
     #
-    # 窓は残す。復帰後に溜めた位置は、次のロスト前の位置にそのまま使える。
+    # 窓は残す。復帰後に溜めた値は、次のロスト前の値にそのまま使える。
     private def finish(outcome : Outcome, delta : Float64 = 0.0, horizontal : Float64 = 0.0) : Nil
       add_record(outcome, delta, horizontal)
       @phase = Phase::Tracking
@@ -324,10 +362,16 @@ module Height
       @history << record
       @history.shift if @history.size > HISTORY_LIMIT
 
-      detail = "ロスト #{@lost_for.total_seconds.round(1)} 秒、高さの差 #{signed(delta)} m、水平の差 #{signed(horizontal)} m"
+      hmd = @hmd_delta.try { |value| "#{signed(value)} m" } || "不明"
+      detail = "ロスト #{@lost_for.total_seconds.round(1)} 秒、基準位置による高さの差 #{signed(delta)} m、" \
+               "基準位置の水平の差 #{signed(horizontal)} m、HMD の高さの差 #{hmd}"
       case outcome
       in .unchanged?
-        Log.info { "復帰した。高さは変わっていない: #{detail}" }
+        if (@hmd_delta || 0.0).abs >= @settings.min_correction
+          Log.info { "復帰した。基準位置は変わらず、HMD の位置だけが変わっている。基準位置には触れない: #{detail}" }
+        else
+          Log.info { "復帰した。高さは変わっていない: #{detail}" }
+        end
       in .observed?
         Log.info { "復帰した。高さがずれているが、観察だけの設定のため書き込まない: #{detail}" }
       in .corrected?
@@ -337,7 +381,7 @@ module Height
       in .out_of_range?
         Log.warn { "復帰した。ずれが上限 #{@settings.max_correction} m を超えているため書き込まない: #{detail}" }
       in .no_baseline?
-        Log.info { "復帰した。ロストの前に高さを測れていなかったため比べられない: #{detail}" }
+        Log.info { "復帰した。ロストの前か復帰の後に基準位置を読めなかったため比べられない: #{detail}" }
       in .write_failed?
         Log.error { "復帰した。高さがずれているが、基準位置を書き直せなかった: #{detail}" }
       in .gave_up?
@@ -360,7 +404,27 @@ module Height
       # 元の値をログへ残す。書き直しは SteamVR の設定として確定するため、
       # 誤って動かしたときに手で戻す材料が要る。
       Log.info { "基準位置を書き直す: #{pose} -> #{updated}" }
-      @repository.write_zero_pose(updated)
+      return false unless @repository.write_zero_pose(updated)
+
+      # 書き直す前の値は窓に残さない。残すと、次のロスト前の値に古い高さが混ざる。
+      clear_windows
+      true
+    end
+
+    # 窓のうち、指定した時刻より前で最も新しい基準位置。
+    #
+    # 溜め始めた直後で、その時刻より前の値が無ければ、最も古い値を返す。
+    # 自分で書き直した直後がこれにあたり、窓には書き直した後の値しか無い。
+    private def zero_pose_before(cutoff : Time::Instant) : ZeroPose?
+      older = @zero_window.select { |entry| entry.at <= cutoff }
+      (older.last? || @zero_window.first?).try(&.pose)
+    end
+
+    # ロスト前と比べた HMD の高さの差。どちらかを測れていなければ nil を返す。
+    private def hmd_delta(now : Time::Instant) : Float64?
+      baseline = @baseline
+      current = position_between(now - MARGIN, now)
+      current.y - baseline.y if baseline && current
     end
 
     # 窓のうち、指定した範囲にある位置の中央値。標本が足りなければ nil を返す。

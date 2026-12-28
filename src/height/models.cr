@@ -1,9 +1,9 @@
 # 高さの保護コンテキスト。
 #
-# HMD がトラッキングを失って復帰したときに、プレイスペースの高さがずれていれば元へ戻す。
-# 「元」は保存した値ではなく、ロストの直前に HMD があった高さとする。
-# 寝ている間は頭がほとんど動かないので、復帰した後も HMD が同じ高さに見えていれば、
-# プレイスペースは動いていないと言える。
+# HMD がトラッキングを失って復帰する間に、プレイスペースの基準位置の高さが変わっていれば元へ戻す。
+# 見るのは基準位置そのものであり、HMD の位置ではない。
+# トラッキングが乱れると HMD の位置だけが飛ぶことがあり、それを基準位置の書き直しで直すと、
+# 乱れが収まった後にずれが残る。
 module Height
   # 動かし方。
   enum Mode
@@ -11,7 +11,7 @@ module Height
     Off
     # ロストと復帰を見て、戻すべき量を記録するだけにする。SteamVR へは何も書かない。
     Observe
-    # 復帰した後、高さがずれていれば基準位置を書き直す。
+    # ロストから復帰するまでの間に基準位置の高さが変わっていれば、書き直して戻す。
     Restore
   end
 
@@ -113,6 +113,29 @@ module Height
       ZeroPose.new(copy)
     end
 
+    # other から見て、スタンディング空間の原点が上向きにどれだけ動いたか。
+    #
+    # 上向きは other の軸で測る。raised(delta) で動かしたものは、元から見て delta を返す。
+    def lift_from(other : ZeroPose) : Float64
+      moved = displacement_from(other)
+      moved.x * other.m[1].to_f64 + moved.y * other.m[5].to_f64 + moved.z * other.m[9].to_f64
+    end
+
+    # other から見て、スタンディング空間の原点が水平にどれだけ動いたか。
+    def horizontal_distance_from(other : ZeroPose) : Float64
+      moved = displacement_from(other)
+      lift = lift_from(other)
+      Math.sqrt({moved.x ** 2 + moved.y ** 2 + moved.z ** 2 - lift ** 2, 0.0}.max)
+    end
+
+    private def displacement_from(other : ZeroPose) : Position
+      Position.new(
+        translation.x - other.translation.x,
+        translation.y - other.translation.y,
+        translation.z - other.translation.z,
+      )
+    end
+
     def to_s(io : IO) : Nil
       io << "[" << m.join(", ") { |value| "%.5f" % value } << "]"
     end
@@ -120,17 +143,17 @@ module Height
 
   # ロストから復帰した 1 回についての結末。
   enum Outcome
-    # 高さは変わっていなかった。
+    # 基準位置の高さは変わっていなかった。HMD の位置だけが変わっていた場合もここに入る。
     Unchanged
-    # 高さがずれていた。観察だけの設定なので書き込んでいない。
+    # 基準位置の高さが変わっていた。観察だけの設定なので書き込んでいない。
     Observed
-    # 高さがずれていたので基準位置を書き直した。
+    # 基準位置の高さが変わっていたので書き直した。
     Corrected
-    # 高さがずれていた。睡眠モードではないので書き込んでいない。
+    # 基準位置の高さが変わっていた。睡眠モードではないので書き込んでいない。
     NotSleeping
-    # ずれが上限を超えていた。頭が実際に動いたか、異常な値と見て書き込んでいない。
+    # 変化が上限を超えていた。異常な値と見て書き込んでいない。
     OutOfRange
-    # ロストの前に高さを測れていなかった。比べる相手が無い。
+    # ロストの前か復帰の後に基準位置を読めなかった。比べる相手が無い。
     NoBaseline
     # 基準位置を読めなかったか、書けなかった。
     WriteFailed
@@ -144,9 +167,10 @@ module Height
     getter outcome : Outcome
     # トラッキングを失っていた長さ。
     getter lost_for : Time::Span
-    # 復帰後の高さからロスト前の高さを引いたもの。正なら高く見えている。
+    # 基準位置が動いたことで、見える高さがどれだけ変わったか。正なら高く見えている。
+    # 原点が下がると高く見えるので、原点が上向きに動いた量の符号を返したものである。
     getter height_delta : Float64
-    # 水平方向に動いた距離。
+    # 基準位置が水平方向に動いた距離。
     getter horizontal_delta : Float64
 
     def initialize(
@@ -189,7 +213,7 @@ module Height
   # 動かし方の設定。値の検証は設定コンテキストが済ませている。
   struct Settings
     getter mode : Mode
-    # 復帰してから高さを測るまでに待つ長さ。
+    # 復帰してから基準位置を比べるまでに待つ長さ。
     getter settle : Time::Span
     # これより小さいずれは直さない。
     getter min_correction : Float64
@@ -198,7 +222,7 @@ module Height
 
     def initialize(
       @mode : Mode = Mode::Observe,
-      @settle : Time::Span = 2.seconds,
+      @settle : Time::Span = 5.seconds,
       @min_correction : Float64 = 0.05,
       @max_correction : Float64 = 3.0,
     )

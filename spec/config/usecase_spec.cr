@@ -213,7 +213,7 @@ describe Config::Usecase do
       root = Config::Root.from_json(%({"log_level": "debug"}))
 
       root.height.mode.should eq "observe"
-      root.height.settle_seconds.should eq 2.0
+      root.height.settle_seconds.should eq 5.0
     end
   end
 

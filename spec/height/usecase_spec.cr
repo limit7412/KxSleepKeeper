@@ -9,7 +9,7 @@ private class Driver
 
   STEP = 100.milliseconds
 
-  def initialize(mode = Height::Mode::Restore, settle = 2.seconds, min = 0.05, max = 3.0)
+  def initialize(mode = Height::Mode::Restore, settle = 5.seconds, min = 0.05, max = 3.0)
     @repository = Fakes::HeightRepository.new
     @usecase = Height::Usecase.new(@repository, Height::Settings.new(mode, settle, min, max))
     @now = Time.instant
@@ -22,7 +22,7 @@ private class Driver
     end
   end
 
-  # 起動の直後の待ちを過ぎ、ロスト前の位置を決められるだけ溜める。
+  # 起動の直後の待ちを過ぎ、ロスト前の基準位置を決められるだけ溜める。
   def warm_up : Nil
     run(Height::Usecase::STARTUP_GRACE + 5.seconds)
   end
@@ -55,7 +55,7 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       seen.should eq [Height::Outcome::Corrected]
     end
@@ -66,7 +66,7 @@ describe Height::Usecase do
 
       driver.lose_for(10.seconds, shift: 0.42)
       driver.seen_height.should be_close(1.42, 1e-6)
-      driver.run(5.seconds)
+      driver.run(12.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
       driver.seen_height.should be_close(1.0, 1e-4)
@@ -81,7 +81,7 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: -0.6)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
       driver.seen_height.should be_close(1.0, 1e-4)
@@ -92,7 +92,7 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Observed]
       driver.usecase.history.last.height_delta.should be_close(0.42, 1e-4)
@@ -104,7 +104,7 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.usecase.history.should be_empty
       driver.repository.writes.should be_empty
@@ -117,13 +117,13 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::NotSleeping]
       driver.repository.writes.should be_empty
     end
 
-    # ロストの間に起きた場合、見える高さの差は頭が動いたぶんである。
+    # ロストの間に起きた場合、その後の基準位置の変化は利用者の操作でありうる。
     it "ロストの間に睡眠モードが切れたら書かない" do
       driver = Driver.new
       asleep = true
@@ -135,7 +135,7 @@ describe Height::Usecase do
       asleep = false
       driver.repository.floor -= 0.42
       driver.repository.regain
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::NotSleeping]
       driver.repository.writes.should be_empty
@@ -156,7 +156,7 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Unchanged]
       driver.repository.writes.should be_empty
@@ -167,7 +167,7 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.03)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Unchanged]
       driver.repository.writes.should be_empty
@@ -178,14 +178,14 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 4.0)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::OutOfRange]
       driver.repository.writes.should be_empty
     end
 
     it "復帰してから設定の時間が過ぎるまでは判定しない" do
-      driver = Driver.new(settle: 5.seconds)
+      driver = Driver.new
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.42)
@@ -205,7 +205,7 @@ describe Height::Usecase do
       driver.lose_for(10.seconds, shift: 0.42)
       driver.run(1.second)
       driver.lose_for(3.seconds)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
       driver.seen_height.should be_close(1.0, 1e-4)
@@ -216,9 +216,9 @@ describe Height::Usecase do
       driver.warm_up
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(10.seconds)
+      driver.run(12.seconds)
       driver.lose_for(10.seconds, shift: 0.3)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected, Height::Outcome::Corrected]
       driver.usecase.history.last.height_delta.should be_close(0.3, 1e-4)
@@ -239,29 +239,93 @@ describe Height::Usecase do
       driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
     end
 
-    it "基準位置を読めなければ書かない" do
+    it "復帰後に基準位置を読めなければ書かない" do
       driver = Driver.new
       driver.warm_up
-      driver.repository.unreadable = true
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.repository.unreadable = true
+      driver.run(8.seconds)
 
-      driver.outcomes.should eq [Height::Outcome::WriteFailed]
+      driver.outcomes.should eq [Height::Outcome::NoBaseline]
       driver.repository.writes.should be_empty
     end
 
-    # 異常な値へ差分を足して書くと、その値を確定させることになる。
-    it "読んだ基準位置が異常な値なら書かない" do
+    # 異常な値と比べると、差を高さのずれとして書き直すことになる。
+    it "復帰後に読んだ基準位置が異常な値なら書かない" do
       driver = Driver.new
       driver.warm_up
-      driver.repository.zero_pose_override = Height::ZeroPose.new(StaticArray(Float32, 12).new(0_f32))
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.repository.zero_pose_override = Height::ZeroPose.new(StaticArray(Float32, 12).new(0_f32))
+      driver.run(8.seconds)
 
-      driver.outcomes.should eq [Height::Outcome::WriteFailed]
+      driver.outcomes.should eq [Height::Outcome::NoBaseline]
       driver.repository.writes.should be_empty
+    end
+
+    # トラッキングの乱れでは、基準位置は動かないまま HMD の位置だけが飛ぶ。
+    # それを基準位置で打ち消すと、乱れが収まった後にずれが残る。
+    it "基準位置が変わらず HMD の位置だけが変わった場合は書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.head = Height::Position.new(0.0, 2.0, 0.0)
+      driver.repository.regain
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.usecase.history.last.height_delta.should be_close(0.0, 1e-6)
+      driver.repository.writes.should be_empty
+    end
+
+    it "ロストが無ければ、HMD の位置が飛んでも何もしない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.head = Height::Position.new(0.0, 2.0, 0.0)
+      driver.run(2.seconds)
+      driver.repository.head = Height::Position.new(0.0, 1.0, 0.0)
+      driver.run(8.seconds)
+
+      driver.usecase.history.should be_empty
+      driver.repository.writes.should be_empty
+    end
+
+    # ほかのアプリでプレイスペースを動かす操作にあたる。
+    it "トラッキングできている間に変わった基準位置は、新しい元の高さとして受け入れる" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.floor -= 0.42
+      driver.run(5.seconds)
+      driver.usecase.history.should be_empty
+
+      driver.lose_for(10.seconds)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    it "基準位置が動いている間は判定を待つ" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(4500.milliseconds)
+      # 判定の直前から、基準位置が少しずつ動き続ける。
+      15.times do
+        driver.repository.floor -= 0.01
+        driver.run(100.milliseconds)
+      end
+      driver.usecase.history.should be_empty
+
+      driver.run(2.seconds)
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.57, 1e-4)
     end
 
     it "確定に失敗したら、書き直したとは記録しない" do
@@ -270,7 +334,7 @@ describe Height::Usecase do
       driver.repository.fail_write = true
 
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::WriteFailed]
     end
@@ -281,20 +345,23 @@ describe Height::Usecase do
       driver.run(5.seconds)
 
       driver.lose_for(5.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.usecase.history.should be_empty
       driver.repository.writes.should be_empty
     end
 
-    it "ロストの前に高さを測れていなければ書かない" do
+    it "ロストの前に基準位置を読めていなければ書かない" do
       driver = Driver.new
-      driver.run(Height::Usecase::STARTUP_GRACE)
-      # 待ちが明けてから、位置が溜まる前に失う。
-      driver.run(300.milliseconds)
+      driver.repository.unreadable = true
+      driver.warm_up
 
-      driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.repository.lose
+      driver.run(10.seconds)
+      driver.repository.unreadable = false
+      driver.repository.floor -= 0.42
+      driver.repository.regain
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::NoBaseline]
       driver.repository.writes.should be_empty
@@ -306,7 +373,7 @@ describe Height::Usecase do
 
       driver.repository.session = 2_i64
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.usecase.history.should be_empty
       driver.repository.writes.should be_empty
@@ -318,7 +385,7 @@ describe Height::Usecase do
 
       driver.repository.pose_valid.should be_true
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
     end
@@ -331,24 +398,24 @@ describe Height::Usecase do
       driver.run(10.seconds)
       driver.repository.floor -= 0.42
       driver.repository.pose_valid = true
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
     end
 
-    it "トラッキングを失う直前に崩れた位置を、元の高さに使わない" do
+    # 基準位置の読み直しが、ロストを検知する少し前に起きる場合にあたる。
+    it "トラッキングを失う直前に変わった基準位置を、元の高さに使わない" do
       driver = Driver.new
       driver.warm_up
 
-      # 失う直前の 0.5 秒だけ、位置が大きく外れる。
-      driver.repository.head = Height::Position.new(0.0, 2.5, 0.0)
+      driver.repository.floor -= 0.42
       driver.run(500.milliseconds)
-      driver.repository.head = Height::Position.new(0.0, 1.0, 0.0)
-      driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.lose_for(10.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
       driver.usecase.history.last.height_delta.should be_close(0.42, 1e-4)
+      driver.seen_height.should be_close(1.0, 1e-4)
     end
 
     it "履歴は上限の件数までしか持たない" do
@@ -357,7 +424,7 @@ describe Height::Usecase do
 
       (Height::Usecase::HISTORY_LIMIT + 3).times do
         driver.lose_for(1.second)
-        driver.run(4.seconds)
+        driver.run(6.seconds)
       end
 
       driver.usecase.history.size.should eq Height::Usecase::HISTORY_LIMIT
@@ -438,7 +505,7 @@ describe Height::Usecase do
       driver = Driver.new(mode: Height::Mode::Observe)
       driver.warm_up
       driver.lose_for(10.seconds, shift: 0.42)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.usecase.restore.outcome.should eq Height::ManualOutcome::Restored
       driver.seen_height.should be_close(1.0, 1e-4)
@@ -498,7 +565,7 @@ describe Height::Usecase do
       driver.usecase.restore.outcome.should eq Height::ManualOutcome::WriteFailed
     end
 
-    # 戻す前の位置が窓に残ると、次のロスト前の高さに古い高さが混ざる。
+    # 戻す前の基準位置が窓に残ると、次のロスト前の高さに古い高さが混ざる。
     it "手動で戻した直後のロストでも、戻した後の高さを元にする" do
       driver = Driver.new
       driver.warm_up
@@ -509,7 +576,7 @@ describe Height::Usecase do
       driver.run(3.seconds)
 
       driver.lose_for(10.seconds, shift: 0.2)
-      driver.run(5.seconds)
+      driver.run(8.seconds)
 
       driver.outcomes.should eq [Height::Outcome::Corrected]
       driver.usecase.history.last.height_delta.should be_close(0.2, 1e-4)
