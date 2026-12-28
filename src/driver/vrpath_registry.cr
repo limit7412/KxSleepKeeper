@@ -21,6 +21,8 @@ module Driver
     # CreateProcessW の dwCreationFlags。コンソールの窓を作らない。
     CREATE_NO_WINDOW = 0x08000000_u32
     WAIT_OBJECT_0    =          0_u32
+    # 止めた道具が終わり切るのを待つ上限（ミリ秒）。
+    TERMINATE_WAIT_MS = 5000_u32
 
     def initialize(
       @config_path : String,
@@ -104,7 +106,11 @@ module Driver
 
         begin
           unless LibC.WaitForSingleObject(info.hProcess, TIMEOUT.total_milliseconds.to_u32) == WAIT_OBJECT_0
-            Log.warn { "vrpathreg が #{TIMEOUT.total_seconds.to_i} 秒で終わらなかった" }
+            # 止めてから戻る。動かしたまま戻ると、失敗として片付けたあとで登録が書き換わる。
+            # 呼び出し元は、失敗したと聞いて書き出したフォルダを消すことがあり、消したフォルダが登録先になる。
+            Log.warn { "vrpathreg が #{TIMEOUT.total_seconds.to_i} 秒で終わらなかったため止める" }
+            LibC.TerminateProcess(info.hProcess, 1_u32)
+            LibC.WaitForSingleObject(info.hProcess, TERMINATE_WAIT_MS)
             return nil
           end
 

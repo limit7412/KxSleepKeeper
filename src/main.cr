@@ -1180,7 +1180,8 @@ module KxSleepKeeper
     private def refresh_driver : Nil
       @errors.guard("error.driver") do
         outcome = @driver.refresh(driver_loaded?)
-        @driver.clean
+        # 付け替えに失敗したときは片付けない。登録がどうなったかを確かめられておらず、消すと登録先を失いうる。
+        @driver.clean if outcome.nil? || outcome.success?
         next unless outcome
 
         @driver_status = nil

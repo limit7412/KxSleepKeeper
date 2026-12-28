@@ -81,6 +81,7 @@ module Driver
 
       unless registered?(target) || (@registry.add(target) && registered?(target))
         Log.error { "ドライバを登録できなかった: #{target}" }
+        restore(others)
         return Outcome::RegisterFailed
       end
 
@@ -145,6 +146,22 @@ module Driver
       end
     rescue exception : IO::Error | File::Error
       Log.warn(exception: exception) { "ドライバのフォルダを片付けられなかった: #{@root}" }
+    end
+
+    # 外した登録を戻す。
+    #
+    # 新しい版を登録できなかったときに呼ぶ。戻さないと、ドライバがどこにも登録されていない状態が残る。
+    # 起動のときの付け替えは登録が無ければ何もしないので、利用者が導入し直すまで足の向きの固定が使えなくなる。
+    private def restore(paths : Array(String)) : Nil
+      paths.each do |path|
+        next if registered?(path)
+
+        if @registry.add(path)
+          Log.info { "前の登録へ戻した: #{path}" }
+        else
+          Log.error { "前の登録へ戻せなかった: #{path}" }
+        end
+      end
     end
 
     # 登録してあるフォルダのうち、このアプリのドライバのもの。

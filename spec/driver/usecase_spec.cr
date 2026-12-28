@@ -9,6 +9,8 @@ private class FakeRegistry < Driver::Registry
   # 登録と解除が失敗する状況を真似る。
   property fail_add : Bool = false
   property fail_remove : Bool = false
+  # この文字列を含むフォルダの登録だけが失敗する状況を真似る。
+  property fail_add_matching : String? = nil
 
   def available? : Bool
     @available
@@ -16,6 +18,7 @@ private class FakeRegistry < Driver::Registry
 
   def add(path : String) : Bool
     return false if @fail_add
+    return false if @fail_add_matching.try { |part| path.includes?(part) }
     @drivers << path
     true
   end
@@ -224,6 +227,22 @@ describe Driver::Usecase do
         registry.fail_remove = true
         usecase(root, registry).install(loaded: false).should eq Driver::Outcome::RegisterFailed
         registry.drivers.should eq ["C:\\Tools\\KxSleepKeeper\\driver\\kxsleepkeeper"]
+      end
+    end
+
+    it "新しい版を登録できなければ、外した登録を戻す" do
+      with_root do |root|
+        registry = FakeRegistry.new
+        usecase(root, registry, version: "1.0.0").install(loaded: false)
+        old = File.join(root, "1.0.0", "kxsleepkeeper")
+
+        # 新しい版の登録だけが失敗する。前の登録を戻す分は通す。
+        registry.fail_add_matching = "1.1.0"
+        driver = usecase(root, registry, version: "1.1.0")
+        driver.refresh(loaded: true).should eq Driver::Outcome::RegisterFailed
+
+        registry.drivers.should eq [old]
+        driver.status.restart_pending.should be_false
       end
     end
 
