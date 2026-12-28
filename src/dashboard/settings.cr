@@ -219,7 +219,8 @@ module Dashboard
         typed = text.strip.to_f64?
         if typed && typed.finite?
           # 整数へ直す前に範囲へ収める。大きな値をそのまま直すと、桁あふれで例外になる。
-          @numbers[key] = scaled(typed.clamp(range.begin, range.end))
+          # 画面に出す桁へ丸めて持つ。それより細かく持つと、見えている値と保存する値が食い違う。
+          @numbers[key] = scaled(typed.clamp(range.begin, range.end).round(digits))
           @moved << key
           touch
         else

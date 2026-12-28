@@ -103,6 +103,14 @@ describe Dashboard::Settings do
     form.dirty?.should be_false
   end
 
+  it "打った小数は、画面に出す桁へ丸めて持つ" do
+    form, config, _ = settings_form
+    type(form, "input.long_press.hold_seconds", "2.34")
+    row(form, "input.long_press.hold_seconds").value.should eq "2.3"
+    press(form, Dashboard::SETTINGS_SAVE)
+    config.current.input.long_press.hold_seconds.should eq 2.3
+  end
+
   it "押した値は下書きへ入るだけで、保存を押したときに書いて反映する" do
     form, config, repository = settings_form
     applied = [] of Config::Root
