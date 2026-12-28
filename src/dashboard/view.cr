@@ -5,8 +5,8 @@ module Dashboard
   # 画面を描く。
   #
   # 描くだけで状態は持たない。同じ入力からは同じ画面ができる。
-  # ページは 4 つある。状態のページと、設定のページ、使い方のページ、
-  # 足の固定方向を決めるページ（view_settings.cr、view_guide.cr、view_direction.cr）である。
+  # ページは 5 つある。状態のページと、設定のページ、使い方のページ、足の固定方向を決めるページ、
+  # ドライバのページ（view_settings.cr、view_guide.cr、view_direction.cr、view_driver.cr）である。
   # 描くのと同時に、押せる場所の一覧を返す。押されたときの処理は usecase.cr が行う。
   class View
     WIDTH  = 1024
@@ -59,9 +59,10 @@ module Dashboard
     # tab は設定のページで開くタブの名前である。無いか、その名前のタブが無ければ、先頭のタブを開く。
     # scroll は、そのタブの何枚目を出すか（0 から）、notice は下の帯へ出す文である。
     # inner は、設定のページの「中で送れる欄」の何行目から出すか（0 から）である。
+    # confirm は、ドライバのページで取り外しをいちど押したあとかを表す。
     def render(
       canvas : Canvas, snapshot : Snapshot, page : Page = Page::Status, tab : String? = nil,
-      scroll : Int32 = 0, notice : String = "", inner : Int32 = 0,
+      scroll : Int32 = 0, notice : String = "", inner : Int32 = 0, confirm : Bool = false,
     ) : Array(Hit)
       canvas.clear(BACKGROUND)
       # 設定のページを描かない画面では、前に描いた欄の様子を残さない。
@@ -74,6 +75,8 @@ module Dashboard
         draw_guide(canvas, snapshot, hits, tab)
       elsif page.direction? && (aim = snapshot.aim)
         draw_direction(canvas, aim, hits)
+      elsif page.driver? && (panel = snapshot.driver)
+        draw_driver(canvas, panel, hits, confirm)
       else
         header(canvas, snapshot, hits)
         cards(canvas, snapshot)
@@ -100,7 +103,7 @@ module Dashboard
       end
     end
 
-    # 見出しの右端には、設定のページを開くボタンを置き、その左に使い方のページを開くボタンを置く。
+    # 見出しの右端には、設定のページを開くボタンを置き、その左に使い方のページ、ドライバのページを開くボタンを並べる。
     # 補足はさらに左へ寄せる。
     private def header(canvas : Canvas, snapshot : Snapshot, hits : Array(Hit)) : Nil
       canvas.text(MARGIN, 44.0, TITLE, TITLE_SIZE, TEXT, bold: true)
@@ -111,6 +114,10 @@ module Dashboard
       end
       unless snapshot.guide.empty?
         header_button(canvas, hits, t("dashboard.guide.open"), ACTION_OPEN_GUIDE, right)
+        right -= HEADER_BUTTON_W + HEADER_BUTTON_GAP
+      end
+      if snapshot.driver
+        header_button(canvas, hits, t("dashboard.driver.open"), ACTION_OPEN_DRIVER, right)
         right -= HEADER_BUTTON_W + HEADER_BUTTON_GAP
       end
       return if snapshot.note.empty?
@@ -206,3 +213,4 @@ end
 require "./view_settings"
 require "./view_guide"
 require "./view_direction"
+require "./view_driver"

@@ -32,6 +32,18 @@ module Runtime
       RestoreHeight     = 12
       ToggleAnchor      = 13
       ReAnchor          = 14
+      InstallDriver     = 15
+      RemoveDriver      = 16
+    end
+
+    # 足の向きの固定に使うドライバの登録の様子。メニューに出す項目を選ぶために持つ。
+    enum DriverState
+      # 登録していない。導入の項目を出す。
+      None
+      # この本体の版を登録してある。取り外しの項目を出す。
+      Current
+      # 別の版か、手で登録したものがある。更新と取り外しの項目を出す。
+      Other
     end
 
     # 更新の進み具合。メニューに出す項目を選ぶために持つ。
@@ -67,6 +79,12 @@ module Runtime
 
     # 足の向きを固定しているか。メニューの項目の文言を選ぶために持つ。
     property anchored : Bool = false
+
+    property driver_state : DriverState = DriverState::None
+    # ドライバを導入できるか。本体がドライバのファイルを持ち、SteamVR が見つかっているときに真にする。
+    property driver_installable : Bool = false
+    # ドライバの登録を外せるか。SteamVR が見つかっているときに真にする。
+    property driver_removable : Bool = false
 
     property update_state : UpdateState = UpdateState::None
     # 新しい版のリリースページを開けるか。
@@ -293,6 +311,7 @@ module Runtime
         else
           append(menu, Command::ToggleAnchor, I18n.t("tray.menu.anchor"), enabled: @steamvr_available)
         end
+        append_driver_actions(menu)
         separator(menu)
         append(menu, Command::CheckUpdate, I18n.t("tray.menu.check_update"))
         append_update_action(menu)
@@ -336,6 +355,22 @@ module Runtime
     def close_menu : Nil
       return unless @menu_open
       LibWin32.end_menu
+    end
+
+    # ドライバの導入と取り外し。
+    #
+    # SteamVR につながっていなくても選べる。ドライバの不具合で SteamVR が起動しなくなったとき、
+    # ダッシュボードは開けない。そのときに登録を外せる場所が、このメニューである。
+    private def append_driver_actions(menu : LibWin32::Handle) : Nil
+      case @driver_state
+      in .none?
+        append(menu, Command::InstallDriver, I18n.t("tray.menu.install_driver"), enabled: @driver_installable)
+      in .current?
+        append(menu, Command::RemoveDriver, I18n.t("tray.menu.remove_driver"), enabled: @driver_removable)
+      in .other?
+        append(menu, Command::InstallDriver, I18n.t("tray.menu.update_driver"), enabled: @driver_installable)
+        append(menu, Command::RemoveDriver, I18n.t("tray.menu.remove_driver"), enabled: @driver_removable)
+      end
     end
 
     # 更新の進み具合に応じて、取得か適用のどちらかを出す。

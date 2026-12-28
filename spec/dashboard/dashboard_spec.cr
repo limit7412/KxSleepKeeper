@@ -862,3 +862,206 @@ describe Dashboard::Icon do
     Dashboard::Icon.inverted?("0.1.0-test3").should be_true
   end
 end
+
+private def driver_status(
+  registration = Driver::Registration::None, path : String? = nil, bundled = true, steamvr_found = true,
+  restart_pending = false,
+)
+  Driver::Status.new(registration, path, bundled, steamvr_found, restart_pending)
+end
+
+private def with_driver(
+  status = driver_status, link = Anchor::Link::Unknown, steamvr = true, notice = "",
+  anchor : Dashboard::AnchorState? = nil,
+)
+  Dashboard::Presenter.new(translate).snapshot(state.copy_with(
+    anchor: anchor, driver: Dashboard::DriverState.new(status, link, steamvr, "1.2.3", notice)))
+end
+
+describe "Dashboard のドライバのページ" do
+  before_each { Runtime::I18n.locale = "ja" }
+  after_each { Runtime::I18n.locale = Runtime::I18n::DEFAULT_LOCALE }
+
+  it "ドライバの様子を読めなければ、開くボタンを出さない" do
+    snapshot.driver.should be_nil
+    hits = view.render(Dashboard::RecordingCanvas.new, snapshot)
+    hits.map(&.action).should_not contain(Dashboard::View::ACTION_OPEN_DRIVER)
+  end
+
+  it "未導入なら、導入のボタンだけを押せる" do
+    panel = with_driver.driver.not_nil!
+    panel.value.should eq "未導入"
+    panel.install_label.should eq "ドライバを導入"
+    panel.can_install.should be_true
+    panel.can_remove.should be_false
+    panel.lines.should eq ["本体の版: 1.2.3"]
+  end
+
+  it "導入した直後は、SteamVR の再起動を待っていると出す" do
+    status = driver_status(Driver::Registration::Current, "C:\\Tools\\drivers\\1.2.3\\kxsleepkeeper", restart_pending: true)
+    panel = with_driver(status, Anchor::Link::Missing).driver.not_nil!
+    panel.value.should eq "再起動待ち"
+    panel.detail.should eq "SteamVR を再起動すると有効になります"
+    panel.install_label.should eq "導入済み"
+    panel.can_install.should be_false
+    panel.can_remove.should be_true
+    panel.lines.should contain("登録先: C:\\Tools\\drivers\\1.2.3\\kxsleepkeeper")
+  end
+
+  it "登録してあって、SteamVR が動いていなければ、導入済みと出す" do
+    status = driver_status(Driver::Registration::Current)
+    with_driver(status, Anchor::Link::Missing, steamvr: false).driver.not_nil!.value.should eq "導入済み"
+    # 足の向きの固定を無効にしている間は、動いているかを確かめていない。
+    with_driver(status, Anchor::Link::Unknown).driver.not_nil!.value.should eq "導入済み"
+  end
+
+  it "同じ版が動いていれば、動作中と出す" do
+    panel = with_driver(driver_status(Driver::Registration::Current), Anchor::Link::Ready).driver.not_nil!
+    panel.value.should eq "動作中"
+    panel.tone.should eq Dashboard::Tone::Ok
+    panel.detail.should eq "本体と同じ版のドライバが動いています"
+  end
+
+  it "付け替えたあとも前の版が使えていれば、動作中のまま、切り替わる時期を添える" do
+    status = driver_status(Driver::Registration::Current, restart_pending: true)
+    panel = with_driver(status, Anchor::Link::Ready).driver.not_nil!
+    panel.value.should eq "動作中"
+    panel.detail.should contain("次の SteamVR の起動から切り替わります")
+  end
+
+  it "付け替えたあと、動いている版が合わなければ、再起動待ちと出す" do
+    status = driver_status(Driver::Registration::Current, restart_pending: true)
+    with_driver(status, Anchor::Link::Incompatible).driver.not_nil!.value.should eq "再起動待ち"
+  end
+
+  it "別の版か、手で登録したものがあれば、更新のボタンを出す" do
+    stale = with_driver(driver_status(Driver::Registration::Stale), Anchor::Link::Ready).driver.not_nil!
+    stale.value.should eq "更新が必要"
+    stale.install_label.should eq "ドライバを更新"
+    stale.can_install.should be_true
+
+    external = with_driver(driver_status(Driver::Registration::External), Anchor::Link::Incompatible).driver.not_nil!
+    external.value.should eq "版の不一致"
+    external.tone.should eq Dashboard::Tone::Ng
+    external.install_label.should eq "ドライバを更新"
+    external.can_remove.should be_true
+  end
+
+  it "取り外したあと、SteamVR を起動し直すまでは、そのことを出す" do
+    panel = with_driver(driver_status(restart_pending: true), Anchor::Link::Ready).driver.not_nil!
+    panel.value.should eq "取り外し済み"
+    panel.can_install.should be_true
+  end
+
+  it "ドライバを持たない本体と、SteamVR が見つからない間は、導入を押せなくして理由を出す" do
+    panel = with_driver(driver_status(bundled: false)).driver.not_nil!
+    panel.can_install.should be_false
+    panel.detail.should eq "この本体にはドライバが入っていないため、導入できません"
+
+    panel = with_driver(driver_status(Driver::Registration::Current, steamvr_found: false)).driver.not_nil!
+    panel.can_install.should be_false
+    panel.can_remove.should be_false
+    panel.detail.should eq "SteamVR の設定が見つからないため、登録を変えられません"
+  end
+
+  it "足アンカーの札に、次に行うことを添える" do
+    missing = Dashboard::AnchorState.new(Anchor::Link::Missing, false, Anchor::Mode::Direction, 0.0)
+    card = with_driver(anchor: missing).cards[2]
+    card.value.should eq "ドライバなし"
+    card.detail.should eq "「ドライバ」から導入できます"
+
+    card = with_driver(driver_status(Driver::Registration::Current), anchor: missing).cards[2]
+    card.value.should eq "再起動待ち"
+
+    incompatible = Dashboard::AnchorState.new(Anchor::Link::Incompatible, false, Anchor::Mode::Direction, 0.0)
+    card = with_driver(driver_status(Driver::Registration::External), anchor: incompatible).cards[2]
+    card.value.should eq "版の不一致"
+    card.detail.should eq "「ドライバ」から更新できます"
+    with_driver(driver_status(Driver::Registration::Current), anchor: incompatible).cards[2].value.should eq "再起動待ち"
+  end
+
+  it "ドライバのボタンを押すとページへ移り、状態、注記、ボタンを出す" do
+    rig = Rig.new(with_driver(notice: "03:04 ドライバを導入しました"))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DRIVER)
+    rig.usecase.page.should eq(Dashboard::Page::Driver)
+    rig.pressed.should be_empty
+
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, rig.snapshot, Dashboard::Page::Driver)
+    canvas.texts.should contain("足アンカーのドライバ")
+    canvas.texts.should contain("未導入")
+    canvas.texts.should contain("03:04 ドライバを導入しました")
+    canvas.texts.should_not contain("直近の記録")
+    # 押せないボタンは、押せる場所へ入れない。
+    hits.map(&.action).should eq([Dashboard::View::ACTION_CLOSE_DRIVER, Dashboard::Presenter::ACTION_DRIVER_INSTALL])
+  end
+
+  it "ドライバのボタンは、使い方と設定のボタンの左に並ぶ" do
+    shown = with_driver.copy_with(settings: with_settings.settings, guide: with_guide.guide)
+    hits = view.render(Dashboard::RecordingCanvas.new, shown)
+    opens = hits.select(&.action.ends_with?(".open")).sort_by!(&.x).map(&.action)
+    opens.should eq([
+      Dashboard::View::ACTION_OPEN_DRIVER, Dashboard::View::ACTION_OPEN_GUIDE, Dashboard::View::ACTION_OPEN_SETTINGS,
+    ])
+  end
+
+  it "導入を押すと、その操作を伝える" do
+    rig = Rig.new(with_driver)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DRIVER)
+    rig.act(Dashboard::Presenter::ACTION_DRIVER_INSTALL)
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_DRIVER_INSTALL])
+  end
+
+  it "取り外しは、2 回押すまで行わない。1 回目はボタンの字を替える" do
+    shown = with_driver(driver_status(Driver::Registration::Current), Anchor::Link::Ready)
+    rig = Rig.new(shown)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DRIVER)
+
+    rig.act(Dashboard::Presenter::ACTION_DRIVER_REMOVE)
+    rig.pressed.should be_empty
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, shown, Dashboard::Page::Driver, confirm: true)
+    canvas.texts.should contain("もう一度押すと取り外します")
+    canvas.texts.should_not contain("取り外す")
+
+    rig.act(Dashboard::Presenter::ACTION_DRIVER_REMOVE)
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_DRIVER_REMOVE])
+  end
+
+  it "取り外しのあとに別の操作を挟んだら、もう一度確かめるところから始める" do
+    rig = Rig.new(with_driver(driver_status(Driver::Registration::Current), Anchor::Link::Ready))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DRIVER)
+    rig.act(Dashboard::Presenter::ACTION_DRIVER_REMOVE)
+    rig.act(Dashboard::View::ACTION_CLOSE_DRIVER)
+    rig.act(Dashboard::View::ACTION_OPEN_DRIVER)
+    rig.act(Dashboard::Presenter::ACTION_DRIVER_REMOVE)
+    rig.pressed.should be_empty
+  end
+
+  it "取り外しを 1 回押したら、描き直す" do
+    rig = Rig.new(with_driver(driver_status(Driver::Registration::Current), Anchor::Link::Ready))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DRIVER)
+    frames = rig.overlay.frames
+    rig.act(Dashboard::Presenter::ACTION_DRIVER_REMOVE)
+    rig.overlay.frames.should eq(frames + 1)
+  end
+
+  it "英語でも、どの文言も引ける" do
+    Runtime::I18n.locale = "en"
+    Driver::Registration.each do |registration|
+      Anchor::Link.each do |link|
+        [true, false].each do |pending|
+          panel = with_driver(driver_status(registration, restart_pending: pending), link).driver.not_nil!
+          [panel.value, panel.detail, panel.install_label, panel.remove_label].each do |text|
+            text.should_not start_with("dashboard.")
+          end
+        end
+      end
+    end
+  end
+end

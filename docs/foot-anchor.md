@@ -6,7 +6,7 @@ Standable のような、頭と手から体を推定する仮想トラッカー�
 KxSleepKeeper は、固定した時点の向きを覚え、腰と足のトラッカーの姿勢をその向きへ回して戻す。
 
 姿勢の書き換えは SteamVR のプロセスの中でしか行えないので、この機能は SteamVR ドライバを使う。
-ドライバを登録していない場合、ほかの機能はそのまま動き、固定の操作だけが「ドライバが応答しません」で終わる。
+ドライバを導入していない場合、ほかの機能はそのまま動き、固定の操作だけが「ドライバが応答しません」で終わる。
 
 **この機能は実機の SteamVR でまだ一度も動かしていない。**
 ドライバは SteamVR 本体（vrserver）に読み込まれるので、不具合があると SteamVR 全体に影響しうる。
@@ -15,26 +15,51 @@ SteamVR が起動しなくなった場合の戻し方は「ドライバを外す
 
 ## ドライバを入れる
 
-1. 配布物の zip（`KxSleepKeeper-<バージョン>.zip`）を、今後も動かさない場所へ展開する。SteamVR へ登録するのは展開したフォルダの場所であり、あとで移動すると読み込まれなくなる。
-2. SteamVR を終了する。
-3. 展開したフォルダで PowerShell を開き、次を実行する。
+ドライバは本体の exe に入っており、SteamVR のダッシュボードから導入できる。
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File install-driver.ps1
-   ```
+1. ダッシュボードの KxSleepKeeper のタブで「ドライバ」を押す。
+2. 「ドライバを導入」を押す。
+3. SteamVR を再起動する。
 
-4. SteamVR を起動する。ログ（`%APPDATA%\KxSleepKeeper\logs\`）に「ドライバとつながった」が出れば、登録できている。
+導入は、ドライバのファイルを `%APPDATA%\KxSleepKeeper\drivers\<バージョン>\` へ書き出し、そのフォルダを SteamVR へ登録する操作である。
+SteamVR はドライバを起動時にしか読み込まないので、再起動するまでは「再起動待ち」と出る。
+再起動のあと、同じページに「動作中」と出れば読み込まれている。
+
+トレイメニューの「足アンカーのドライバを導入」でも同じ操作ができる。こちらは SteamVR を起動していなくても選べる。
+
+## ドライバの更新
+
+本体を更新すると、次に本体が起動したときに、登録してあるドライバも同じ版へ付け替わる。
+付け替えたドライバが読み込まれるのは、その次に SteamVR を起動したときである。
+それまでは前の版のドライバが動き続け、通信の形式が同じ間はそのまま使える。
+形式が変わった版では、足アンカーの札に「再起動待ち」と出るので、SteamVR を再起動する。
+
+自動で付け替えるのは、ダッシュボードかトレイメニューから導入したドライバだけである。
+配布物の zip から `install-driver.ps1` で登録したドライバは、ドライバのページに「ドライバを更新」と出る。
+押すと zip の側の登録を外し、本体に入っている版を登録する。
 
 ## ドライバを外す
 
-SteamVR を終了し、同じフォルダで次を実行する。
+ドライバのページの「取り外す」を 2 回押すか、トレイメニューの「足アンカーのドライバを取り外す」を選ぶ。
+登録が外れ、SteamVR を再起動すると読み込まれなくなる。
+
+SteamVR が起動しなくなった場合は、ダッシュボードを開けない。
+そのときは `KxSleepKeeper.exe` をデスクトップから起動し、トレイメニューから取り外す。
+
+本体も使えない場合は、`%LOCALAPPDATA%\openvr\openvrpaths.vrpath` をテキストエディタで開き、`external_drivers` の配列から `kxsleepkeeper` で終わる行を消す。
+SteamVR の設定画面（スタートアップ / シャットダウン → アドオンの管理）で `kxsleepkeeper` をオフにしても、読み込まれなくなる。
+
+### zip から手で登録する
+
+配布物の zip にもドライバと `install-driver.ps1` が入っている。
+zip を今後も動かさない場所へ展開し、SteamVR を終了してから、展開したフォルダで次を実行する。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install-driver.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File install-driver.ps1
 ```
 
-スクリプトを使えない場合は、`%LOCALAPPDATA%\openvr\openvrpaths.vrpath` をテキストエディタで開き、`external_drivers` の配列から `kxsleepkeeper` で終わる行を消す。
-SteamVR の設定画面（スタートアップ / シャットダウン → アドオンの管理）で `kxsleepkeeper` をオフにしても、読み込まれなくなる。
+解除は `-Uninstall` を付ける。
+この方法で登録したドライバは、本体を更新しても自動では付け替わらない。
 
 ## 固定と解除
 

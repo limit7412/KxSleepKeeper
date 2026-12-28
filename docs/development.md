@@ -75,6 +75,11 @@ pwsh scripts/install-driver.ps1 -DriverPath driver-dist\kxsleepkeeper
 ```
 
 解除は `-Uninstall` を付ける。
+この登録は、本体が起動のときに行う付け替えの対象にならない。開発中の DLL が、本体に埋めた版へ差し替わることは無い。
+
+本体へドライバを埋めるには、ドライバを先にビルドしてから `pwsh scripts/build.ps1` を実行する。
+`driver-dist/` が無ければ、ドライバを持たない本体ができる。その本体では、ドライバの導入だけができない。
+
 登録は SteamVR の設定へフォルダの場所を書くだけなので、ビルドし直せば次の SteamVR の起動から新しい DLL が使われる。
 SteamVR が動いている間は DLL が開かれており、ビルドの上書きが失敗する。
 
@@ -112,8 +117,9 @@ GitHub でタグ `X.Y.Z` のリリースを作って公開すると、`.github/w
 
 リリースとプレリリースには、exe と並べて `KxSleepKeeper-<バージョン>.zip` も添付する。
 中身は `KxSleepKeeper/` フォルダの下に置いた exe、`LICENSE.txt`、`THIRD-PARTY-NOTICES.md`、ドライバ一式（`driver/`）、ドライバを登録する `install-driver.ps1` である。
-ドライバは exe 単体では配れないので、足の向きの固定を使う利用者は zip を取得する。
-自動更新が置き換えるのは exe だけである。ドライバとの通信の形式を変えた版では、利用者が zip からドライバを入れ替える必要がある。
+ドライバは exe にも埋めてある（`scripts/build.ps1` が RCDATA として取り込む）。
+利用者はダッシュボードかトレイメニューから導入でき、自動更新で exe が替われば、次の起動で登録も同じ版へ付け替わる。
+zip のドライバと `install-driver.ps1` は、手で登録したい場合のために残してある。
 作るのは `scripts/package.ps1` で、手元でも `pwsh scripts/package.ps1 -Version 1.2.3` で同じものを作れる。
 
 ### ワークフローが使うアクションの固定
@@ -199,7 +205,17 @@ KxNotifyUtils から移植したコードであり、移植元では動いてい
 足の向きの固定も新しく書いたもので、実機ではまだ一度も動かしていない。
 CI が確かめているのは、計算、通信の形式、偽の vrserver に対する横取りとパイプまでである。
 ドライバは vrserver に読み込まれるので、初めて試すときは SteamVR が落ちても困らない状況で行う。
-SteamVR が起動しなくなった場合は、`install-driver.ps1 -Uninstall` で登録を外す。
+SteamVR が起動しなくなった場合は、本体をデスクトップから起動し、トレイメニューの「足アンカーのドライバを取り外す」で登録を外す。
+
+ドライバの導入も実機では動かしていない。CI が確かめているのは、exe に埋めたドライバを書き出せて、ビルドしたものと一致することまでである。
+SteamVR への登録（vrpathreg の呼び出し）は、実機でしか確かめられない。
+
+- ダッシュボードの「ドライバ」から「ドライバを導入」を押すと「再起動待ち」になり、`%LOCALAPPDATA%\openvr\openvrpaths.vrpath` の `external_drivers` に `%APPDATA%\KxSleepKeeper\drivers\<バージョン>\kxsleepkeeper` が入ること
+- 導入のとき、デスクトップにコンソールの窓が出ないこと
+- SteamVR を再起動すると、ドライバのページが「動作中」になること
+- 「取り外す」を 2 回押すと登録が消え、SteamVR を再起動すると足アンカーの札が「ドライバなし」になること
+- SteamVR を起動していない状態で、トレイメニューから導入と取り外しができること
+- 本体を新しい版へ更新して起動すると、登録が新しい版のフォルダへ付け替わり、古い版のフォルダが次の起動までに消えること
 
 - ドライバを登録して SteamVR を起動したとき、SteamVR が通常どおり起動し、`vrserver.txt` に `KxSleepKeeper: pose hooks installed (mask 3)` の行が出ること
 - 本体のログへ「ドライバとつながった」が出ること

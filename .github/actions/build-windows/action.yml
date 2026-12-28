@@ -1,6 +1,6 @@
 name: KxSleepKeeper をビルドする
 description: >
-  本体とドライバをビルドし、作業ディレクトリへ KxSleepKeeper.exe と driver-dist/ を作る。
+  ドライバと本体をビルドし、作業ディレクトリへ KxSleepKeeper.exe と driver-dist/ を作る。
   CI とリリースとプレリリースで同じ手順を使うため、複合アクションに切り出してある。
 
 inputs:
@@ -31,6 +31,13 @@ runs:
       with:
         crystal: ${{ inputs.crystal }}
 
+    # ドライバを先にビルドする。本体の exe へ埋めるためである。
+    - name: ドライバをビルドして検査する
+      # 足の向きの固定に使う SteamVR ドライバ。手順は scripts/build-driver.ps1 が持つ。
+      # ビルドした DLL を vrserver の代わりの実行ファイルへ読み込み、姿勢の差し替えとパイプを確かめる。
+      shell: pwsh
+      run: ./scripts/build-driver.ps1
+
     - name: 本体をビルドする
       # 終了コードは build.ps1 が自分で確かめて throw する。
       #
@@ -40,13 +47,40 @@ runs:
       shell: pwsh
       env:
         INPUT_VERSION: ${{ inputs.version }}
-      run: ./scripts/build.ps1 -Version "$env:INPUT_VERSION"
+      run: ./scripts/build.ps1 -Version "$env:INPUT_VERSION" -RequireDriver
 
-    - name: ドライバをビルドして検査する
-      # 足の向きの固定に使う SteamVR ドライバ。手順は scripts/build-driver.ps1 が持つ。
-      # ビルドした DLL を vrserver の代わりの実行ファイルへ読み込み、姿勢の差し替えとパイプを確かめる。
+    # ダッシュボードからの導入は、exe に埋めたドライバを書き出して SteamVR へ登録する。
+    # 埋め損ねた exe を配ると、導入のボタンが押せないか、読み込めないドライバを登録することになる。
+    # exe に書き出させ、ビルドしたものと 1 バイトも違わないことを確かめる。
+    - name: exe に埋めたドライバを確かめる
       shell: pwsh
-      run: ./scripts/build-driver.ps1
+      run: |
+        $out = Join-Path $env:RUNNER_TEMP "kxsk-extract"
+        if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+
+        $process = Start-Process -FilePath (Resolve-Path KxSleepKeeper.exe).Path `
+          -ArgumentList "--extract-driver", "`"$out`"" -Wait -PassThru
+        if ($process.ExitCode -ne 0) {
+          throw "exe がドライバを書き出せなかった（終了コード $($process.ExitCode)）"
+        }
+
+        $pairs = [ordered]@{
+          "kxsleepkeeper/bin/win64/driver_kxsleepkeeper.dll" = "driver-dist/kxsleepkeeper/bin/win64/driver_kxsleepkeeper.dll"
+          "kxsleepkeeper/driver.vrdrivermanifest"            = "driver-dist/kxsleepkeeper/driver.vrdrivermanifest"
+          "OPENVR-LICENSE.txt"                               = "driver/third_party/openvr/LICENSE"
+        }
+        foreach ($name in $pairs.Keys) {
+          $written = Join-Path $out $name
+          if (-not (Test-Path -LiteralPath $written -PathType Leaf)) {
+            throw "exe が $name を書き出していない"
+          }
+          $actual = (Get-FileHash -LiteralPath $written -Algorithm SHA256).Hash
+          $expected = (Get-FileHash -LiteralPath $pairs[$name] -Algorithm SHA256).Hash
+          Write-Host "$name : $actual"
+          if ($actual -ne $expected) {
+            throw "exe が書き出した $name が、ビルドしたものと一致しない"
+          }
+        }
 
     - name: ドライバが単体で読み込めることを確かめる
       # ドライバは vrserver.exe のプロセスへ読み込まれる。

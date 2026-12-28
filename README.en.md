@@ -63,7 +63,7 @@ See [Height protection](docs/height.en.md).
 Keeps the direction of the Standable hip and foot trackers at the direction they had when locked.
 Hold the A button on both controllers for 2 seconds to toggle the lock.
 
-This feature uses a SteamVR driver, which you register with `install-driver.ps1` from the release zip.
+This feature uses a SteamVR driver. The driver is included in the exe, and you install it from "Driver" on the dashboard tab.
 **It has never been run on a real SteamVR setup**, so try it while you are awake.
 
 Installing and removing the driver, the lock actions and the settings are in [Foot direction lock](docs/foot-anchor.en.md).
