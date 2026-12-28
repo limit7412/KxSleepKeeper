@@ -245,6 +245,7 @@
   "guide.anchor.marker": "固定すると、足元に矢印が {seconds} 秒出ます",
   "guide.anchor.follow_sleep": "睡眠モードに入ると自動で固定します",
   "guide.anchor.lying": "横になっている間だけ働きます",
+  "guide.anchor.freeze": "解除するまで、腰と足を固定した時点の姿勢で止めます",
   "guide.height.mode.off": "自動の保護はオフです（設定 > 高さの保護）",
   "guide.height.mode.observe": "いまは「記録のみ」で、ずれを記録するだけです（設定 > 高さの保護）",
   "guide.height.mode.restore": "ロスト中にずれた高さを、復帰後に自動で戻します",

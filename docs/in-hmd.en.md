@@ -32,6 +32,7 @@ The "Height" figure shows the shifted floor and the direction it is restored in.
 The figures and the text follow the saved settings.
 If you changed the long-press button, the hand or the hold time, the page shows the control after the change, and the figure highlights only the controllers to hold.
 If long press or haptics is turned off, or the arrow time is set to 0, that part is left out.
+With the "Full freeze" mode, the page says that the pose stays until you release, instead of saying that anchoring only works while lying down.
 For height protection, the page explains the current mode (off, record only or restore automatically).
 
 ### Settings page

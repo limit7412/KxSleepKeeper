@@ -98,6 +98,18 @@ describe Dashboard::Guide do
     anchor(root).lines.should_not contain(follow)
   end
 
+  it "横になっている間だけ働くことは、向きだけ固定の方式でだけ案内する。完全固定では、解除するまで止まることを案内する" do
+    root = Config::Root.new
+    lying = Runtime::I18n.t("guide.anchor.lying")
+    freeze = Runtime::I18n.t("guide.anchor.freeze")
+    anchor(root).lines.should contain(lying)
+    anchor(root).lines.should_not contain(freeze)
+
+    root.anchor.mode = "freeze"
+    anchor(root).lines.should contain(freeze)
+    anchor(root).lines.should_not contain(lying)
+  end
+
   it "足の向きの固定を無効にしている間は、有効にする場所だけを案内し、図に操作を描かない" do
     root = Config::Root.new
     root.anchor.enabled = false

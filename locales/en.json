@@ -245,6 +245,7 @@
   "guide.anchor.marker": "When anchored, an arrow appears at your feet for {seconds} s",
   "guide.anchor.follow_sleep": "Anchors automatically when sleep mode starts",
   "guide.anchor.lying": "Only works while you are lying down",
+  "guide.anchor.freeze": "Hips and legs stay in the anchored pose until you release",
   "guide.height.mode.off": "Automatic protection is off (Settings > Height)",
   "guide.height.mode.observe": "Now \"Record only\": shifts are only recorded (Settings > Height)",
   "guide.height.mode.restore": "A height shift during lost tracking is restored automatically after recovery",
