@@ -51,7 +51,7 @@ The settings and the details of each feature are on separate pages.
 
 ### Height protection
 
-When the HMD loses tracking and recovers, KxSleepKeeper compares the height with the one just before tracking was lost and detects a shift in the play space height.
+When the HMD loses tracking and recovers, KxSleepKeeper compares the standing zero pose of the play space with the one just before tracking was lost and detects a shift in height.
 By default it only records the shift. Set `height.mode` to `"restore"` in the config file to restore the original height.
 You can also restore only while the OyasumiVR sleep mode is on, or restore by hand from the tray menu.
 

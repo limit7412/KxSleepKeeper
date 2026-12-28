@@ -27,6 +27,8 @@ module Height
       @setup_standing_aware = false
       # 関数テーブルを受け取ったときの初期化の番号。変わっていたら取り直す。
       @table_session = 0_i64
+      # 直前の読み取りが失敗したか。失敗が続く間、同じ警告を書き続けないために持つ。
+      @read_failed = false
     end
 
     def available? : Bool
@@ -54,6 +56,9 @@ module Height
     #
     # 作業用の値は、確定するまで今の値と別に保たれる。
     # 戻さずに読むと、以前に書きかけた値や、ほかの設定の古い値が残っていることがある。
+    # ほかのアプリが基準位置を変えても、戻さない限り作業用の値には現れない。
+    #
+    # 高さの保護は、トラッキングできている間これを 100 ミリ秒ごとに呼ぶ。
     def zero_pose : ZeroPose?
       table = resolve_table
       return nil if table.null?
@@ -65,9 +70,11 @@ module Height
         table.value.get_working_standing_zero_pose_to_raw_tracking_pose, Pointer(Void).null,
       )
       unless read.call(pointerof(matrix))
-        Log.warn { "基準位置を読めなかった" }
+        Log.warn { "基準位置を読めなかった" } unless @read_failed
+        @read_failed = true
         return nil
       end
+      @read_failed = false
       ZeroPose.new(matrix.m)
     end
 

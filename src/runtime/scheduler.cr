@@ -14,9 +14,9 @@ module Runtime
     # 設定へ書けなかった記録を書き直す間隔。
     RECORD_RETRY_INTERVAL = 60.seconds
 
-    # HMD の位置を読む間隔。
+    # HMD の位置と基準位置を読む間隔。
     #
-    # ロスト前の位置は直近 3 秒の中央値で決める。この間隔なら 20 点ほどが入る。
+    # ロスト前の基準位置は、直近 3 秒のうち 1 秒より前のものから選ぶ。この間隔なら 20 点ほどが入る。
     HEIGHT_POLL_INTERVAL = 100.milliseconds
 
     getter? quit_requested : Bool = false

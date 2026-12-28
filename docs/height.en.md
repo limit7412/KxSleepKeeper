@@ -3,8 +3,15 @@
 [日本語](height.md) | English
 
 When the HMD loses tracking and recovers, SteamVR may reload the standing zero pose of the play space, and the floor height can change.
-KxSleepKeeper remembers the HMD height just before tracking was lost and compares it with the height after recovery.
-Your head barely moves while you sleep, so if the height has changed, it treats the play space as what moved, not your head.
+KxSleepKeeper remembers the standing zero pose just before tracking was lost and compares it with the one after recovery.
+If its height has changed, it moves the height back by that amount.
+
+If tracking was lost and recovered but the standing zero pose did not change, it does nothing.
+When tracking is disturbed, the HMD position alone can jump for a moment while the standing zero pose stays put.
+The jump goes away by itself, so cancelling it by moving the standing zero pose would leave a shift behind once it does.
+
+It also does nothing when the standing zero pose changes while the HMD is tracked.
+That change cannot be told apart from moving the play space with another app, so the new height is taken as the original from then on.
 
 By default it only records the shift and rewrites nothing.
 The record is written to the current day's log in the log folder.
@@ -13,16 +20,17 @@ To restore the original height, set `height.mode` to `"restore"` in the config f
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `height.mode` | `"observe"` | `"off"` does nothing. `"observe"` only records. `"restore"` restores the height |
-| `height.settle_seconds` | `2.0` | Seconds to wait after tracking recovers before measuring the height |
+| `height.settle_seconds` | `5.0` | Seconds to wait after tracking recovers before comparing the standing zero pose |
 | `height.min_correction_m` | `0.05` | Shifts smaller than this (in meters) are left alone |
 | `height.max_correction_m` | `3.0` | Shifts larger than this (in meters) are left alone |
 
-The numeric defaults are provisional and will be revisited once the actual shifts have been recorded.
+The default wait is set longer than a recorded HMD position jump that lasted about 2 seconds.
+The default lower and upper limits are provisional and will be revisited once the actual shifts have been recorded.
 
 Keep two things in mind when you use `"restore"`.
 
 - Restoring the height is saved as part of the SteamVR play space setup. The value before each rewrite is written to the log.
-- The app cannot tell whether your head moved or the play space moved. If you sit up or take the HMD off while tracking is lost, it moves the height to cancel that movement. Use the OyasumiVR integration below, or switch back to `"observe"` before you get up.
+- A change to the standing zero pose while tracking is lost is reverted even when you made it yourself. If you move the play space with another app while you are awake, use the OyasumiVR integration below or switch back to `"observe"`.
 
 ## OyasumiVR integration
 
