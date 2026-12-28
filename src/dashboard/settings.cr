@@ -238,7 +238,7 @@ module Dashboard
     # 何も押していないのに「保存していない変更がある」ことになり、保存すると値も変わってしまう。
     #
     # 動かしたかどうかは、行ごとの印で見る。丸めた値が同じかどうかでは見ない。
-    # 0.125 の欄へ 0.13 と打った場合、丸めた値は同じでも、利用者は 0.13 を選んでいる。
+    # 0.125 の欄へ 0.12 と打った場合、丸めた値は同じでも、利用者は 0.12 を選んでいる。
     private def decimal_value(key : String, original : Float64) : Float64
       number = @numbers[key]?
       return original unless number && @moved.includes?(key)

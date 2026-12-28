@@ -94,12 +94,12 @@ describe Dashboard::Settings do
     stored = Config::Root.default
     stored.height.min_correction_m = 0.125
     form, config, _ = settings_form(stored.to_json)
-    row(form, "height.min_correction_m").value.should eq "0.13"
+    row(form, "height.min_correction_m").value.should eq "0.12"
 
-    type(form, "height.min_correction_m", "0.13")
+    type(form, "height.min_correction_m", "0.12")
     form.dirty?.should be_true
     press(form, Dashboard::SETTINGS_SAVE)
-    config.current.height.min_correction_m.should eq 0.13
+    config.current.height.min_correction_m.should eq 0.12
     form.dirty?.should be_false
   end
 
