@@ -147,6 +147,21 @@ module Config
     # 固定したときに足元へ矢印を出す秒数。0 にすると出さない。
     property marker_seconds : Float64 = 5.0
 
+    # 横になったら自動で固定し、起き上がったら解除するか。
+    #
+    # 既定は切ってある。入れている間は、寝転んで話しているだけでも固定される。
+    property auto_lie : Bool = false
+
+    # 横になってから固定するまでに待つ秒数。仮の値である。
+    property lie_seconds : Float64 = 10.0
+
+    # 自動で固定するときに基準にする向き（度）。ダッシュボードの「固定方向を設定」で決める。
+    #
+    # スタンディング空間で、頭から足を見た水平の向きである。+Z（プレイスペースの後ろ）を 0 とし、上から見て反時計回りに増える。
+    # 決めていなければ null で、固定する時点の姿勢を基準にする。
+    # プレイスペースを回したら、決め直す必要がある。
+    property direction_deg : Float64? = nil
+
     def initialize
     end
   end
@@ -225,6 +240,20 @@ module Config
       copy.steamvr.auto_launch_registered = registered
       copy.steamvr.last_exe_path = exe_path
       copy.steamvr.auto_launch_configured = configured
+      copy
+    end
+
+    # 固定方向だけを差し替えた新しいスナップショットを返す。
+    def with_anchor_direction(degrees : Float64?) : Root
+      copy = dup_snapshot
+      copy.anchor.direction_deg = degrees
+      copy
+    end
+
+    # 横になったら自動で固定するかだけを差し替えた新しいスナップショットを返す。
+    def with_anchor_auto_lie(enabled : Bool) : Root
+      copy = dup_snapshot
+      copy.anchor.auto_lie = enabled
       copy
     end
 

@@ -18,5 +18,15 @@ module Anchor
 
     # つながっている機器の一覧。
     abstract def devices : Array(Device)
+
+    # スタンディング空間での頭、腰、足の位置。
+    #
+    # hips と feet は機器の番号で、複数あれば位置の平均を返す。
+    # 追跡できている機器が 1 つも無い部位は nil にする。
+    abstract def body(hips : Array(Int32), feet : Array(Int32)) : Body
+
+    # 「生のトラッキング空間での向き − スタンディング空間での向き」（ラジアン）。
+    # スタンディング空間で覚えた固定方向を、ドライバへ渡す向きへ直すのに使う。読めなければ nil を返す。
+    abstract def raw_yaw_offset : Float64?
   end
 end

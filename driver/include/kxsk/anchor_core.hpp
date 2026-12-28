@@ -238,9 +238,16 @@ class AnchorCore {
   // 常駐アプリから指示が来たことを記録する。途絶えたら解除するために使う。
   void heartbeat(double now) noexcept { last_request_ = now; }
 
-  // 今の姿勢を基準にして固定を始める。
-  AnchorError anchor(Mode mode, std::int32_t head, const Target* targets, int count, double now) noexcept {
+  // 固定を始める。
+  //
+  // reference を渡さなければ、今の姿勢を基準にする。
+  // 渡すと、その向き（頭から足を見た水平の向き）を 2 段とも基準にする。体をその向きへまっすぐに伸ばした形である。
+  // 寝返りの途中で固定しても、あらかじめ決めた向きへ揃う。
+  // Freeze は今の姿勢を保つ方式なので、reference を見ない。
+  AnchorError anchor(Mode mode, std::int32_t head, const Target* targets, int count, double now,
+                     const double* reference = nullptr) noexcept {
     if (mode != Mode::Direction && mode != Mode::Freeze) return AnchorError::BadRequest;
+    if (reference != nullptr && !std::isfinite(*reference)) return AnchorError::BadRequest;
     if (count < 0 || count > kMaxTargets || (count > 0 && targets == nullptr)) return AnchorError::BadRequest;
     if (!in_range(head)) return AnchorError::BadRequest;
 
@@ -266,10 +273,18 @@ class AnchorCore {
     stage2_ = {};
     has_offset1_ = false;
     has_offset2_ = false;
-    stage1_.reference = heading(head_position, hips);
-    Vec3 feet;
-    has_reference2_ = centroid(roles_, Role::Foot, now, &feet);
-    if (has_reference2_) stage2_.reference = heading(hips, feet);
+    if (reference != nullptr && mode == Mode::Direction) {
+      stage1_.reference = wrap_angle(*reference);
+      // 足の位置がまだ届いていなくても、向きは決まっている。足が届いた時点から 2 段目が働く。
+      has_reference2_ = false;
+      for (int i = 0; i < kMaxDevices; ++i) has_reference2_ = has_reference2_ || roles_[i] == Role::Foot;
+      stage2_.reference = stage1_.reference;
+    } else {
+      stage1_.reference = heading(head_position, hips);
+      Vec3 feet;
+      has_reference2_ = centroid(roles_, Role::Foot, now, &feet);
+      if (has_reference2_) stage2_.reference = heading(hips, feet);
+    }
     ++epoch_;
     return AnchorError::None;
   }

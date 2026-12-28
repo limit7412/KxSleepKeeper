@@ -9,8 +9,9 @@ module Anchor
     PIPE_NAME = "\\\\.\\pipe\\KxSleepKeeperDriver"
 
     # 'K' 'X' 'S' 'K' をリトルエンディアンで読んだ値。
-    MAGIC   = 0x4B53584B_u32
-    VERSION =          1_u32
+    MAGIC = 0x4B53584B_u32
+    # 2: 固定の要求へ、基準にする向き（flags と reference）を足した。
+    VERSION = 2_u32
 
     COMMAND_STATUS  = 0_u32
     COMMAND_ANCHOR  = 1_u32
@@ -23,27 +24,35 @@ module Anchor
     RESULT_UNSUPPORTED_VERSION = 100_u32
 
     MAX_TARGETS   = 16
-    REQUEST_SIZE  = 24 + MAX_TARGETS * 8
+    REQUEST_SIZE  = 24 + MAX_TARGETS * 8 + 8
     RESPONSE_SIZE = 80 + MAX_TARGETS * 12
 
     AGE_NEVER = 0xFFFFFFFF_u32
 
+    # 要求の flags のビット。reference の向きを基準にする。
+    FLAG_HAS_REFERENCE = 1_u32
+
     FORMAT = IO::ByteFormat::LittleEndian
 
     def self.status_request : Bytes
-      request(COMMAND_STATUS, 0_u32, 0, [] of Target)
+      request(COMMAND_STATUS, 0_u32, 0, [] of Target, nil)
     end
 
     def self.release_request : Bytes
-      request(COMMAND_RELEASE, 0_u32, 0, [] of Target)
+      request(COMMAND_RELEASE, 0_u32, 0, [] of Target, nil)
     end
 
     # targets が上限を超えた分は送らない。
-    def self.anchor_request(mode : Mode, head : Int32, targets : Array(Target)) : Bytes
-      request(COMMAND_ANCHOR, mode.value.to_u32, head, targets.first(MAX_TARGETS))
+    #
+    # reference は基準にする向きである。生のトラッキング空間で、頭から足を見た水平の向きをラジアンで渡す。
+    # 渡さなければ、ドライバは今の姿勢を基準にする。
+    def self.anchor_request(mode : Mode, head : Int32, targets : Array(Target), reference : Float64? = nil) : Bytes
+      request(COMMAND_ANCHOR, mode.value.to_u32, head, targets.first(MAX_TARGETS), reference)
     end
 
-    private def self.request(command : UInt32, mode : UInt32, head : Int32, targets : Array(Target)) : Bytes
+    private def self.request(
+      command : UInt32, mode : UInt32, head : Int32, targets : Array(Target), reference : Float64?,
+    ) : Bytes
       io = IO::Memory.new(REQUEST_SIZE)
       io.write_bytes(MAGIC, FORMAT)
       io.write_bytes(VERSION, FORMAT)
@@ -56,6 +65,8 @@ module Anchor
         io.write_bytes(target ? target.index : -1, FORMAT)
         io.write_bytes(target ? target.role.value.to_u32 : 0_u32, FORMAT)
       end
+      io.write_bytes(reference ? FLAG_HAS_REFERENCE : 0_u32, FORMAT)
+      io.write_bytes((reference || 0.0).to_f32, FORMAT)
       io.to_slice
     end
 
@@ -94,10 +105,13 @@ module Anchor
       DriverStatus.new(result, state, mode, hooks, updates, gain, stage1, stage2, head, head_age, devices)
     end
 
+    # 版の違う相手の結果は、何であっても版の違いとして扱う。
+    # 版が違えば要求の長さも違い、古いドライバはそれを「壊れた要求」と答える。
+    # それをそのまま通すと、つながっているのに固定だけが失敗する、理由の分からない状態になる。
     private def self.unsupported(result : UInt32) : DriverStatus
       empty = Stage.new(0.0, 0.0, 0.0, 0.0)
       DriverStatus.new(
-        result == RESULT_OK ? RESULT_UNSUPPORTED_VERSION : result,
+        RESULT_UNSUPPORTED_VERSION,
         DriverState::Idle, nil, 0_u32, 0_u64, 0.0, empty, empty, 0, nil, [] of DeviceStatus,
       )
     end
