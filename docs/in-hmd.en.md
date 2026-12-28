@@ -16,9 +16,36 @@ You can check the following without taking off the HMD.
 - Recent records (how long tracking was lost, the height difference, and what was done)
 
 The tab has "Remember current height" and "Restore height now" buttons, which do the same as the tray menu.
-Settings cannot be changed from the tab. Edit the config file instead.
 
-Set `dashboard.enabled` to `false` in the config file if you do not want the tab.
+If you do not want the tab, turn off "Show this tab in the SteamVR dashboard" under General in the settings and save.
+To bring the tab back afterwards, set `dashboard.enabled` to `true` in the config file and choose "Reload config" in the tray menu.
+
+### Settings page
+
+Press "Settings" at the top right of the tab to open the settings page.
+It covers the config file items that are meant to be edited by the user.
+
+| Tab | Items |
+| --- | --- |
+| Height | Mode, seconds to wait after recovery, smallest and largest shift to restore |
+| Leg anchor | On/off, anchor mode, following sleep mode, seconds to show the arrow, target tracking system name |
+| Controls | Long press on/off, button, hands, seconds to hold, vibration |
+| Sleep mode | OyasumiVR integration, check interval |
+| Notifications | XSOverlay notifications, port |
+| General | Language, log level, update check and channel, whether to show the tab |
+
+Changes do not take effect, and are not written to the config file, until you press "Save".
+Some values only make sense as a pair, such as the smallest and largest shift, and this keeps the app from running with only one of them changed.
+"Save" writes the config file and applies it at once. Only the language changes on the next start.
+If a value is not acceptable, nothing is saved and the reason is shown at the bottom.
+
+"Revert" discards unsaved changes.
+If you press "Back" with unsaved changes, the first press only warns you, and a second press discards the changes and goes back.
+
+Numbers are changed with the buttons on either side. Pressing the value itself opens the SteamVR keyboard so you can type it.
+
+If the config file is reloaded while the settings page is open and you have not edited anything, the page switches to the reloaded values.
+If you are in the middle of editing, the page keeps your values and tells you at the bottom that the config file changed. Saving then overwrites the file with what the page shows.
 
 ## XSOverlay notifications
 

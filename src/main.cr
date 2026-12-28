@@ -7,6 +7,7 @@ require "./config/models"
 require "./config/repository"
 require "./config/usecase"
 require "./dashboard/presenter"
+require "./dashboard/settings"
 require "./dashboard/usecase"
 require "./error/usecase"
 require "./height/openvr_repository"
@@ -145,6 +146,9 @@ module KxSleepKeeper
       @dashboard_canvas = nil.as(Dashboard::Canvas?)
       # タブで押された操作。画面の 1 拍を抜けてから行うために溜める。
       @dashboard_actions = [] of String
+      # タブの設定のページで押された行と打たれた文字。同じく、画面の 1 拍を抜けてから行う。
+      # 保存は設定を配り直し、タブを消す設定ならタブそのものを止める。画面の 1 拍の中では行えない。
+      @dashboard_events = [] of Proc(Nil)
       # 高さの手動の操作の直近の結末。タブのボタンの下へ出す。
       @height_notice = ""
       # 例外でタブを止めたか。止めた後は、設定を読み直しても作り直さない。
@@ -1136,6 +1140,7 @@ module KxSleepKeeper
       {% if flag?(:windows) %}
         translate = ->(key : String, vars : Hash(String, String)) { Runtime::I18n.t(key, vars) }
         presenter = Dashboard::Presenter.new(translate)
+        settings = build_dashboard_settings(translate)
         font = Runtime::I18n.t("dashboard.font_family_windows")
         Dashboard::Usecase.new(
           Dashboard::SharedOpenVROverlay.new(
@@ -1155,15 +1160,27 @@ module KxSleepKeeper
             end
             canvas
           end,
-          -> { presenter.snapshot(dashboard_state) },
+          -> { presenter.snapshot(dashboard_state, settings.tabs, settings.bar) },
           -> { Dashboard::GdiplusCanvas.create(Dashboard::Icon::SIZE, Dashboard::Icon::SIZE).as(Dashboard::Canvas?) },
           # 押された操作は溜めておき、画面の 1 拍を抜けてから行う（step_dashboard）。
           ->(action : String) { @dashboard_actions << action; nil },
           icon_inverted: Dashboard::Icon.inverted?(VERSION),
+          change: ->(key : String, direction : Int32) { @dashboard_events << -> { settings.press(key, direction) }; nil },
+          input: ->(key : String, text : String) { @dashboard_events << -> { settings.input(key, text) }; nil },
         )
       {% else %}
         nil
       {% end %}
+    end
+
+    # タブの設定のページの中身を組み立てる。
+    private def build_dashboard_settings(translate : Proc(String, Hash(String, String), String)) : Dashboard::Settings
+      hooks = Dashboard::Settings::Hooks.new
+      hooks.oyasumivr_status = -> { Runtime::I18n.t("settings.status.oyasumivr.#{@oyasumivr.status.to_s.underscore}") }
+      hooks.anchor_status = -> { Runtime::I18n.t("settings.status.anchor.#{@anchor.link.to_s.underscore}") }
+      # 設定を書く役目を別のプロセスへ渡した後は書かない。同じ一時ファイルを 2 つのプロセスが使うことになる。
+      hooks.writable = -> { !@config_handed_over }
+      Dashboard::Settings.new(@config, translate, VERSION, hooks)
     end
 
     private def dashboard_state : Dashboard::State
@@ -1198,6 +1215,9 @@ module KxSleepKeeper
         when Dashboard::Presenter::ACTION_RESTORE  then handle(Runtime::Tray::Command::RestoreHeight)
         when Dashboard::Presenter::ACTION_ANCHOR   then handle(Runtime::Tray::Command::ToggleAnchor)
         end
+      end
+      until @dashboard_events.empty?
+        @dashboard_events.shift.call
       end
     rescue exception
       Log.error(exception: exception) { "ダッシュボードの処理で例外が出たため、タブを止める" }

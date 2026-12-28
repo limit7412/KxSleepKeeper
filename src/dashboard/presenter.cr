@@ -41,7 +41,10 @@ module Dashboard
     def initialize(@translate : Proc(String, Hash(String, String), String))
     end
 
-    def snapshot(state : State) : Snapshot
+    # settings と bar は設定画面の中身である（settings.cr）。渡さなければ、設定のボタンを出さない。
+    def snapshot(
+      state : State, settings : Array(SettingsTab) = [] of SettingsTab, bar : SettingsBar = SettingsBar.new,
+    ) : Snapshot
       Snapshot.new(
         note: "",
         cards: [tracking(state), height(state), anchor(state.anchor), sleep(state.oyasumivr)].compact,
@@ -53,6 +56,8 @@ module Dashboard
         notice: state.notice,
         # 新しいものを上に出す。
         rows: state.history.reverse.map { |record| row(record) },
+        settings: settings,
+        settings_bar: bar,
       )
     end
 

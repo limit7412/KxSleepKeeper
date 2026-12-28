@@ -54,6 +54,12 @@ private class FakeOverlay < Dashboard::OverlayRepository
   getter thumbnails = [] of {Int32, Int32}
   # 次に読まれたときに返すクリック。
   property clicks = [] of Dashboard::Click
+  # 次に読まれたときに返す、キーボードで打った文字。
+  property typed : String? = nil
+  # キーボードを出せるか。
+  property? keyboard : Bool = true
+  # キーボードを出したときの、欄の説明と最初から入っていた文字。
+  getter keyboards = [] of {String, String}
 
   def open : Bool
     @opened = running?
@@ -93,11 +99,14 @@ private class FakeOverlay < Dashboard::OverlayRepository
   def input(handle : UInt64, height : Int32) : Dashboard::Input
     taken = @clicks
     @clicks = [] of Dashboard::Click
-    Dashboard::Input.new(taken, closed: false)
+    typed = @typed
+    @typed = nil
+    Dashboard::Input.new(taken, typed: typed, closed: false)
   end
 
   def show_keyboard(handle : UInt64, description : String, text : String, multiline : Bool) : Bool
-    false
+    @keyboards << {description, text} if keyboard?
+    keyboard?
   end
 
   def visible?(handle : UInt64) : Bool
@@ -139,6 +148,8 @@ end
 private class Rig
   getter overlay = FakeOverlay.new
   getter pressed = [] of String
+  getter changed = [] of {String, Int32}
+  getter inputs = [] of {String, String}
   property snapshot : Dashboard::Snapshot
   property? canvas_available : Bool = true
   getter usecase : Dashboard::Usecase
@@ -154,7 +165,24 @@ private class Rig
       -> { @snapshot },
       -> { (icon ? Dashboard::RecordingCanvas.new(Dashboard::Icon::SIZE, Dashboard::Icon::SIZE) : nil).as(Dashboard::Canvas?) },
       ->(action : String) { @pressed << action; nil },
+      change: ->(key : String, direction : Int32) { @changed << {key, direction}; nil },
+      input: ->(key : String, text : String) { @inputs << {key, text}; nil },
     )
+    @clock = Time::Span.zero
+  end
+
+  # 画面の位置を押し、1 拍進める。
+  def click(x : Float64, y : Float64) : Nil
+    @overlay.clicks = [Dashboard::Click.new(x, y)]
+    @clock += 10.milliseconds
+    tick(@clock)
+  end
+
+  # 直前に描いた画面で、その行動を持つ場所を押す。
+  def act(action : String) : Nil
+    @usecase.act(action)
+    @clock += 2.seconds
+    tick(@clock)
   end
 
   def tick(after : Time::Span = Time::Span.zero) : Nil
@@ -365,6 +393,137 @@ describe Dashboard::Usecase do
     rig.tick
     rig.usecase.stop
     rig.overlay.destroyed.should eq([7_u64])
+  end
+end
+
+# 設定のタブを 2 つ持つ、設定のページの確認に使う内容。
+private def with_settings(dirty = false)
+  tabs = [
+    Dashboard::SettingsTab.new("height", "高さの保護", [
+      Dashboard::Setting.new("height.mode", "動かし方", Dashboard::SettingKind::Choice, value: "記録のみ"),
+      Dashboard::Setting.new("height.settle_seconds", "復帰後に待つ秒数", Dashboard::SettingKind::Stepper, value: "5.0", edit: "5.0"),
+    ]),
+    Dashboard::SettingsTab.new("anchor", "足アンカー", [
+      Dashboard::Setting.new("anchor.enabled", "足の向きの固定を使う", Dashboard::SettingKind::Toggle, on: true),
+    ]),
+  ]
+  bar = Dashboard::SettingsBar.new(dirty: dirty, buttons: [
+    Dashboard::Setting.new(Dashboard::SETTINGS_SAVE, "保存", Dashboard::SettingKind::Button, value: "primary", on: true),
+  ])
+  snapshot.copy_with(settings: tabs, settings_bar: bar)
+end
+
+# 見出しの右端にある、設定を開くボタンと戻るボタンの中心。
+private def header_button
+  {Dashboard::View::WIDTH - Dashboard::View::MARGIN - Dashboard::View::HEADER_BUTTON_W / 2, 44.0}
+end
+
+describe "Dashboard の設定のページ" do
+  before_each { Runtime::I18n.locale = "ja" }
+  after_each { Runtime::I18n.locale = Runtime::I18n::DEFAULT_LOCALE }
+
+  it "設定の項目が無ければ、設定のボタンを出さない" do
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, snapshot)
+    canvas.texts.should_not contain("設定")
+    hits.map(&.action).should_not contain(Dashboard::View::ACTION_OPEN_SETTINGS)
+  end
+
+  it "設定のボタンを押すと設定のページへ移り、先頭のタブの行を出す" do
+    rig = Rig.new(with_settings)
+    rig.tick
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Settings)
+
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, with_settings, Dashboard::Page::Settings)
+    canvas.texts.should contain("動かし方")
+    canvas.texts.should contain("保存")
+    canvas.texts.should_not contain("足の向きの固定を使う")
+    canvas.texts.should_not contain("直近の記録")
+  end
+
+  it "タブを押すと、そのタブの行を出す" do
+    rig = Rig.new(with_settings)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.act("tab:anchor")
+    rig.usecase.tab.should eq("anchor")
+
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, with_settings, Dashboard::Page::Settings, "anchor")
+    canvas.texts.should contain("足の向きの固定を使う")
+    canvas.texts.should_not contain("動かし方")
+  end
+
+  it "行を押すと、項目の名前と向きを伝える" do
+    rig = Rig.new(with_settings)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    hits = view.render(Dashboard::RecordingCanvas.new, with_settings, Dashboard::Page::Settings)
+    hit = hits.find { |candidate| candidate.action == "set:height.mode:1" } || raise "押せる場所が無い"
+    rig.click(hit.x + hit.w / 2, hit.y + hit.h / 2)
+
+    rig.changed.should eq([{"height.mode", 1}])
+    rig.pressed.should be_empty
+  end
+
+  it "値を押すとキーボードを出し、打った文字を項目の名前と一緒に伝える" do
+    rig = Rig.new(with_settings)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.act("edit:height.settle_seconds")
+    rig.overlay.keyboards.should eq([{"復帰後に待つ秒数", "5.0"}])
+    rig.usecase.editing.should eq("height.settle_seconds")
+
+    rig.overlay.typed = "7.5"
+    rig.tick(1.minute)
+    rig.inputs.should eq([{"height.settle_seconds", "7.5"}])
+    rig.usecase.editing.should be_nil
+  end
+
+  it "保存していない変更があるときは、戻るを 2 回押すまで戻らない。戻るときは変更を捨てる" do
+    rig = Rig.new(with_settings(dirty: true))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Settings)
+    rig.changed.should be_empty
+
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+    rig.changed.should eq([{Dashboard::SETTINGS_DISCARD, 0}])
+  end
+
+  it "戻るのあとに別の操作を挟んだら、もう一度知らせるところから始める" do
+    rig = Rig.new(with_settings(dirty: true))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.act(Dashboard::View::ACTION_CLOSE_SETTINGS)
+    rig.act("tab:anchor")
+    rig.act(Dashboard::View::ACTION_CLOSE_SETTINGS)
+    rig.usecase.page.should eq(Dashboard::Page::Settings)
+  end
+
+  it "変更が無ければ、戻るを 1 回押すと状態のページへ戻る" do
+    rig = Rig.new(with_settings)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+    rig.changed.should be_empty
+  end
+
+  it "タブを作り直したら、状態のページから始める" do
+    rig = Rig.new(with_settings)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.overlay.quit = true
+    rig.tick(1.minute)
+    rig.overlay.quit = false
+    rig.tick(3.minutes)
+    rig.usecase.active?.should be_true
+    rig.usecase.page.should eq(Dashboard::Page::Status)
   end
 end
 
