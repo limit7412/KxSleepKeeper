@@ -269,6 +269,9 @@ module Dashboard
       note(t("settings.anchor.mode_note"))
       check("anchor.follow_sleep", t("settings.anchor.follow_sleep"))
       note(t("settings.anchor.follow_sleep_note"))
+      check("anchor.auto_lie", t("settings.anchor.auto_lie"))
+      decimal("anchor.lie_seconds", t("settings.anchor.lie_seconds"), ::Config::Usecase::ANCHOR_LIE_SECONDS, 1.0, digits: 1)
+      note(t("settings.anchor.auto_lie_note"))
       decimal("anchor.marker_seconds", t("settings.anchor.marker_seconds"), ::Config::Usecase::ANCHOR_MARKER_SECONDS, 1.0, digits: 1)
       note(t("settings.anchor.marker_note"))
       entry("anchor.tracking_system", t("settings.anchor.tracking_system"))
@@ -331,6 +334,8 @@ module Dashboard
       @checks["anchor.enabled"] = anchor.enabled
       @choices["anchor.mode"] = anchor.mode
       @checks["anchor.follow_sleep"] = anchor.follow_sleep
+      @checks["anchor.auto_lie"] = anchor.auto_lie
+      @numbers["anchor.lie_seconds"] = scaled(anchor.lie_seconds)
       @numbers["anchor.marker_seconds"] = scaled(anchor.marker_seconds)
       @texts["anchor.tracking_system"] = anchor.tracking_system
 
@@ -368,6 +373,8 @@ module Dashboard
       anchor.enabled = checked?("anchor.enabled")
       anchor.mode = selected("anchor.mode", ANCHOR_MODES)
       anchor.follow_sleep = checked?("anchor.follow_sleep")
+      anchor.auto_lie = checked?("anchor.auto_lie")
+      anchor.lie_seconds = decimal_value("anchor.lie_seconds", anchor.lie_seconds)
       anchor.marker_seconds = decimal_value("anchor.marker_seconds", anchor.marker_seconds)
       anchor.tracking_system = trimmed("anchor.tracking_system")
 

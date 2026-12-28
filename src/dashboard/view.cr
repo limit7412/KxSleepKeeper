@@ -5,7 +5,8 @@ module Dashboard
   # 画面を描く。
   #
   # 描くだけで状態は持たない。同じ入力からは同じ画面ができる。
-  # ページは 3 つある。状態のページと、設定のページ、使い方のページ（view_settings.cr、view_guide.cr）である。
+  # ページは 4 つある。状態のページと、設定のページ、使い方のページ、
+  # 足の固定方向を決めるページ（view_settings.cr、view_guide.cr、view_direction.cr）である。
   # 描くのと同時に、押せる場所の一覧を返す。押されたときの処理は usecase.cr が行う。
   class View
     WIDTH  = 1024
@@ -71,11 +72,15 @@ module Dashboard
         draw_settings(canvas, snapshot, hits, tab, scroll, notice, inner)
       elsif page.guide? && !snapshot.guide.empty?
         draw_guide(canvas, snapshot, hits, tab)
+      elsif page.direction? && (aim = snapshot.aim)
+        draw_direction(canvas, aim, hits)
       else
         header(canvas, snapshot, hits)
         cards(canvas, snapshot)
         buttons(canvas, snapshot, hits)
-        recent(canvas, snapshot)
+        band = snapshot.direction
+        direction_band(canvas, band, snapshot.aim.nil?, hits) if band
+        recent(canvas, snapshot, band ? RECENT_TOP + BAND_H + BAND_GAP : RECENT_TOP)
       end
       hits
     end
@@ -150,10 +155,11 @@ module Dashboard
       canvas.text(MARGIN, NOTICE_Y, text, size, MUTED)
     end
 
-    private def recent(canvas : Canvas, snapshot : Snapshot) : Nil
-      canvas.text(MARGIN, RECENT_TOP, @translate.call("dashboard.recent.title"), HEADING_SIZE, TEXT, bold: true)
+    # heading_y は見出しの中心である。足の固定方向の帯を出すときは、その分だけ下げる。
+    private def recent(canvas : Canvas, snapshot : Snapshot, heading_y : Float64 = RECENT_TOP) : Nil
+      canvas.text(MARGIN, heading_y, @translate.call("dashboard.recent.title"), HEADING_SIZE, TEXT, bold: true)
 
-      top = RECENT_TOP + 28.0
+      top = heading_y + 28.0
       if snapshot.rows.empty?
         WIDGETS.panel(canvas, MARGIN, top, WIDTH - MARGIN * 2, ROW_H)
         canvas.text(MARGIN + 18.0, top + ROW_H / 2, @translate.call("dashboard.recent.empty"), BODY_SIZE, MUTED)
@@ -199,3 +205,4 @@ end
 
 require "./view_settings"
 require "./view_guide"
+require "./view_direction"

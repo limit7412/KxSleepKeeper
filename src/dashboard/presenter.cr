@@ -20,7 +20,11 @@ module Dashboard
     # 新しいものを末尾に置く。
     history : Array(Height::Record),
     # 足の向きの固定。設定で無効にしている間は nil にする。
-    anchor : AnchorState? = nil
+    anchor : AnchorState? = nil,
+    # 足の固定方向。足の向きの固定を無効にしている間は nil にする。
+    direction : DirectionState? = nil,
+    # 足の固定方向を決めている間の内容。決める画面を使えない間は nil にする。
+    aim : AimState? = nil
 
   # 足の向きの固定の、ある時点の状態。
   record AnchorState,
@@ -28,7 +32,26 @@ module Dashboard
     anchored : Bool,
     mode : Anchor::Mode,
     # いま掛けている補正の角度（度）。腰と足の 2 段の合計である。
-    correction_deg : Float64
+    correction_deg : Float64,
+    # 横になるのを待っているか。「自動で固定」が入で、まだ固定していない間に真にする。
+    waiting : Bool = false
+
+  # 足の固定方向の、ある時点の状態。
+  record DirectionState,
+    # 保存してある向き（度）。決めていなければ nil。
+    saved_deg : Float64?,
+    # 横になったら自動で固定するか。
+    auto_lie : Bool,
+    # 固定の方式。完全固定の間は、決めた向きを使わない。
+    mode : Anchor::Mode
+
+  # 足の固定方向を決めている間の状態。
+  record AimState,
+    # 決めようとしている向き（度）。
+    degrees : Float64,
+    dirty : Bool,
+    can_fit : Bool,
+    body : Anchor::Body
 
   # 状態を、画面へ出す内容へ直す。
   #
@@ -37,6 +60,14 @@ module Dashboard
     ACTION_REMEMBER = "action.remember_height"
     ACTION_RESTORE  = "action.restore_height"
     ACTION_ANCHOR   = "action.toggle_anchor"
+    # 「自動で固定」の入と切を切り替える。
+    ACTION_AUTO_LIE = "action.toggle_auto_lie"
+    # 足の固定方向を決める画面の操作。
+    ACTION_AIM_LEFT  = "aim.left"
+    ACTION_AIM_RIGHT = "aim.right"
+    ACTION_AIM_FIT   = "aim.fit"
+    ACTION_AIM_RESET = "aim.reset"
+    ACTION_AIM_SAVE  = "aim.save"
 
     def initialize(@translate : Proc(String, Hash(String, String), String))
     end
@@ -61,7 +92,73 @@ module Dashboard
         settings: settings,
         settings_bar: bar,
         guide: guide,
+        direction: state.anchor ? direction(state.direction) : nil,
+        aim: state.anchor ? aim(state.aim) : nil,
       )
+    end
+
+    # 足の固定方向の帯。
+    private def direction(state : DirectionState?) : DirectionBand?
+      return nil unless state
+
+      saved = state.saved_deg
+      value, tone = if saved
+                      {t("dashboard.direction.saved", {"value" => Presenter.degrees(saved)}), Tone::Accent}
+                    else
+                      {t("dashboard.direction.unset"), Tone::Muted}
+                    end
+      detail = if state.mode.freeze?
+                 t("dashboard.direction.detail_freeze")
+               elsif state.auto_lie
+                 t(saved ? "dashboard.direction.detail_auto_saved" : "dashboard.direction.detail_auto_unset")
+               else
+                 t(saved ? "dashboard.direction.detail_saved" : "dashboard.direction.detail_unset")
+               end
+      DirectionBand.new(
+        title: t("dashboard.direction.title"),
+        value: value,
+        tone: tone,
+        detail: detail,
+        auto_label: t(state.auto_lie ? "dashboard.direction.auto_on" : "dashboard.direction.auto_off"),
+        auto_on: state.auto_lie,
+        set_label: t("dashboard.direction.set"),
+        degrees: saved,
+      )
+    end
+
+    # 足の固定方向を決める画面の内容。
+    private def aim(state : AimState?) : AimPage?
+      return nil unless state
+
+      detail, tone = if state.dirty
+                       {t("dashboard.aim.dirty"), Tone::Warn}
+                     else
+                       {t("dashboard.aim.saved"), Tone::Ok}
+                     end
+      head = state.body.head
+      AimPage.new(
+        degrees: state.degrees,
+        value: Presenter.degrees(state.degrees),
+        detail: detail,
+        tone: tone,
+        dirty: state.dirty,
+        can_fit: state.can_fit,
+        hips: Presenter.relative(head, state.body.hips),
+        feet: Presenter.relative(head, state.body.feet),
+      )
+    end
+
+    # 角度を画面に出す形へ直す。0 には符号を付けない。
+    def self.degrees(value : Float64) : String
+      rounded = value.round.to_i
+      rounded == 0 ? "0" : "%+d" % rounded
+    end
+
+    # 頭から見た水平の位置。どちらかが読めなければ nil を返す。
+    def self.relative(head : Anchor::Point?, point : Anchor::Point?) : {Float64, Float64}?
+      return nil unless head && point && head.finite? && point.finite?
+
+      {point.x - head.x, point.z - head.z}
     end
 
     private def t(key : String, vars = {} of String => String) : String
@@ -109,6 +206,8 @@ module Dashboard
           if state.anchored
             applied = state.mode.direction? ? t("dashboard.anchor.correction", {"value" => "%+.0f" % state.correction_deg}) : mode
             {t("dashboard.anchor.anchored"), Tone::Ok, applied}
+          elsif state.waiting
+            {t("dashboard.anchor.waiting"), Tone::Accent, t("dashboard.anchor.waiting_detail")}
           else
             {t("dashboard.anchor.released"), Tone::Muted, mode}
           end

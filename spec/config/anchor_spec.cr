@@ -38,6 +38,45 @@ describe Config::Usecase do
       messages(root).any?(&.includes?("anchor.tracking_system")).should be_true
     end
 
+    it "既定では、横になっても自動で固定せず、固定方向は決めていない" do
+      anchor = Config::Root.default.anchor
+      anchor.auto_lie.should be_false
+      anchor.direction_deg.should be_nil
+      anchor.lie_seconds.should eq 10.0
+    end
+
+    it "横になってから固定するまでの秒数は、1 から 120 までを通す" do
+      root = Config::Root.default
+      [1.0, 120.0].each do |seconds|
+        root.anchor.lie_seconds = seconds
+        target.validate(root).should be_empty
+      end
+      [0.5, 121.0, Float64::NAN].each do |seconds|
+        root.anchor.lie_seconds = seconds
+        messages(root).any?(&.includes?("anchor.lie_seconds")).should be_true
+      end
+    end
+
+    it "固定方向は -180 から 180 までを通す" do
+      root = Config::Root.default
+      [-180.0, 0.0, 180.0].each do |degrees|
+        root.anchor.direction_deg = degrees
+        target.validate(root).should be_empty
+      end
+      [-181.0, 200.0, Float64::INFINITY].each do |degrees|
+        root.anchor.direction_deg = degrees
+        messages(root).any?(&.includes?("anchor.direction_deg")).should be_true
+      end
+    end
+
+    it "固定方向と自動の固定だけを差し替えられる" do
+      root = Config::Root.default.with_anchor_direction(45.0).with_anchor_auto_lie(true)
+      root.anchor.direction_deg.should eq 45.0
+      root.anchor.auto_lie.should be_true
+      Config::Root.from_json(root.to_json).anchor.direction_deg.should eq 45.0
+      root.with_anchor_direction(nil).anchor.direction_deg.should be_nil
+    end
+
     it "矢印の秒数は 0 を通し、負の値と長すぎる値は通さない" do
       root = Config::Root.default
       root.anchor.marker_seconds = 0.0

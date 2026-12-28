@@ -17,6 +17,7 @@ require "./input/openvr_repository"
 require "./input/usecase"
 require "./marker/openvr_repository"
 require "./marker/usecase"
+require "./dashboard/aim"
 require "./oyasumivr/models"
 require "./oyasumivr/repository"
 require "./runtime/i18n"
@@ -165,6 +166,11 @@ module KxSleepKeeper
       @marker = Marker::Usecase.new(Marker::OpenVRRepository.new(@openvr))
       # 矢印を出す長さ。0 なら出さない。
       @marker_duration = Time::Span.zero
+      # ダッシュボードで足の固定方向を決めている間の、まだ保存していない向き。
+      @aim = Dashboard::Aim.new(
+        -> { @config.current.anchor.direction_deg },
+        -> { @anchor.body },
+      )
       @scheduler = Runtime::Scheduler.new(@steamvr, @errors)
       @stopping = false
     end
@@ -311,6 +317,10 @@ module KxSleepKeeper
         section.mode == "freeze" ? Anchor::Mode::Freeze : Anchor::Mode::Direction,
         section.follow_sleep,
         section.tracking_system,
+        auto_lie: section.auto_lie,
+        # 設定は度で持ち、固定の制御はラジアンで扱う。
+        direction: section.direction_deg.try { |degrees| degrees * Math::PI / 180.0 },
+        lie_after: section.lie_seconds.seconds,
       )
     end
 
@@ -1083,7 +1093,7 @@ module KxSleepKeeper
     private def anchor_message(event : Anchor::Event) : String
       key =
         case event.outcome
-        in .anchored?            then "notify.anchor.anchored"
+        in .anchored?            then anchored_by_saved?(event) ? "notify.anchor.anchored_saved" : "notify.anchor.anchored"
         in .released?            then event.reason.driver? ? "notify.anchor.released_by_driver" : "notify.anchor.released"
         in .not_anchored?        then "notify.anchor.not_anchored"
         in .disabled?            then "notify.anchor.disabled"
@@ -1098,6 +1108,11 @@ module KxSleepKeeper
         end
       mode = Runtime::I18n.t(event.mode.direction? ? "anchor.mode.direction" : "anchor.mode.freeze")
       Runtime::I18n.t(key, {"mode" => mode, "system" => @config.current.anchor.tracking_system})
+    end
+
+    # 決めておいた向きで固定したか。自動の固定が、向きだけの固定で、向きを決めてあるときに使う。
+    private def anchored_by_saved?(event : Anchor::Event) : Bool
+      !event.reason.manual? && event.mode.direction? && !@anchor.settings.direction.nil?
     end
 
     # 固定した向きを示す矢印を足元へ出す。出せなくても固定は働くので、失敗は握る。
@@ -1119,8 +1134,26 @@ module KxSleepKeeper
         @haptics.step
       end
       @errors.guard("error.anchor") { @anchor.step }
-      @errors.guard("error.marker") { @marker.step }
+      @errors.guard("error.marker") do
+        preview_direction
+        @marker.step
+      end
       @tray.anchored = @anchor.anchored?
+    end
+
+    # 足の固定方向を決める画面を見ている間、決めようとしている向きの矢印を足元へ出し続ける。
+    #
+    # 画面を離れるか、ダッシュボードを閉じたら消す。
+    private def preview_direction : Nil
+      unless @openvr.opened? && @anchor.settings.enabled && @dashboard.try(&.aiming?)
+        @marker.end_preview
+        return
+      end
+
+      targets = @anchor.watch
+      hips = targets.select(&.role.hips?).map(&.index)
+      feet = targets.select(&.role.foot?).map(&.index)
+      @marker.preview(@aim.degrees * Math::PI / 180.0, hips, feet)
     end
 
     # ダッシュボードのタブを、設定の有効と無効に合わせる。
@@ -1195,7 +1228,25 @@ module KxSleepKeeper
         notice: @height_notice,
         history: @height.history,
         anchor: anchor_state,
+        direction: direction_state,
+        aim: aim_state,
       )
+    end
+
+    private def direction_state : Dashboard::DirectionState?
+      settings = @anchor.settings
+      return nil unless settings.enabled
+
+      anchor = @config.current.anchor
+      Dashboard::DirectionState.new(anchor.direction_deg, anchor.auto_lie, settings.mode)
+    end
+
+    # 向きを決める画面の内容。設定を書けない間は nil にして、画面を開けなくする。
+    private def aim_state : Dashboard::AimState?
+      return nil unless @anchor.settings.enabled
+      return nil if @config_handed_over
+
+      Dashboard::AimState.new(@aim.degrees, @aim.dirty?, @aim.can_fit?, @aim.body)
     end
 
     private def anchor_state : Dashboard::AnchorState?
@@ -1203,7 +1254,9 @@ module KxSleepKeeper
 
       status = @anchor.status
       correction = status ? status.stage1.correction + status.stage2.correction : 0.0
-      Dashboard::AnchorState.new(@anchor.link, @anchor.anchored?, @anchor.settings.mode, correction * 180.0 / Math::PI)
+      Dashboard::AnchorState.new(
+        @anchor.link, @anchor.anchored?, @anchor.settings.mode, correction * 180.0 / Math::PI,
+        waiting: @anchor.settings.auto_lie && !@anchor.anchored?)
     end
 
     # ダッシュボードのタブを 1 拍進め、押された操作を行う。
@@ -1216,6 +1269,21 @@ module KxSleepKeeper
         when Dashboard::Presenter::ACTION_REMEMBER then handle(Runtime::Tray::Command::RememberHeight)
         when Dashboard::Presenter::ACTION_RESTORE  then handle(Runtime::Tray::Command::RestoreHeight)
         when Dashboard::Presenter::ACTION_ANCHOR   then handle(Runtime::Tray::Command::ToggleAnchor)
+        when Dashboard::Presenter::ACTION_AUTO_LIE
+          enabled = !@config.current.anchor.auto_lie
+          if save_anchor(&.with_anchor_auto_lie(enabled))
+            note(Runtime::I18n.t(enabled ? "dashboard.direction.auto_turned_on" : "dashboard.direction.auto_turned_off"))
+          end
+        when Dashboard::View::ACTION_OPEN_DIRECTION then @aim.open
+        when Dashboard::Presenter::ACTION_AIM_LEFT  then @aim.turn(1)
+        when Dashboard::Presenter::ACTION_AIM_RIGHT then @aim.turn(-1)
+        when Dashboard::Presenter::ACTION_AIM_FIT   then @aim.fit
+        when Dashboard::Presenter::ACTION_AIM_RESET then @aim.reset
+        when Dashboard::Presenter::ACTION_AIM_SAVE
+          degrees = @aim.degrees
+          if save_anchor(&.with_anchor_direction(degrees))
+            note(Runtime::I18n.t("dashboard.direction.saved_notice", {"value" => Dashboard::Presenter.degrees(degrees)}))
+          end
         end
       end
       until @dashboard_events.empty?
@@ -1226,6 +1294,27 @@ module KxSleepKeeper
       @dashboard.try(&.stop) rescue nil
       @dashboard = nil
       @dashboard_failed = true
+    end
+
+    # 状態のページの 1 行へ、時刻を付けて結末を出す。
+    private def note(text : String) : Nil
+      @height_notice = "#{Time.local.to_s("%H:%M")} #{text}"
+    end
+
+    # 足の固定方向の設定を書く。書けたかを返し、書けなかった理由は状態のページの 1 行へ出す。
+    private def save_anchor(& : ::Config::Root -> ::Config::Root) : Bool
+      # 設定を書く役目を別のプロセスへ渡した後は書かない。
+      if @config_handed_over
+        note(Runtime::I18n.t("dashboard.settings.updating"))
+        return false
+      end
+
+      errors = @config.save(yield @config.current)
+      return true if errors.empty?
+
+      Log.error { "足の固定方向の設定を保存できなかった: #{errors.join(" / ")}" }
+      note(Runtime::I18n.t("dashboard.settings.cannot_save"))
+      false
     end
 
     # 見つけている版のリリースページを開く。

@@ -32,10 +32,47 @@ module Marker
       @hips = [] of Int32
       @feet = [] of Int32
       @next_follow = nil.as(Time::Instant?)
+      # 向きを決めている間の矢印を出しているか。出している間は、時間で消さない。
+      @previewing = false
+      @preview_heading = nil.as(Float64?)
     end
 
     def visible? : Bool
-      !@until.nil?
+      !@until.nil? || @previewing
+    end
+
+    def previewing? : Bool
+      @previewing
+    end
+
+    # 決めようとしている向きの矢印を出す。向きを決める画面を開いている間、主ループから繰り返し呼ぶ。
+    #
+    # heading はスタンディング空間での向き（ラジアン）で、+Z を 0、+X の側を正とする。
+    # 矢印は腰から伸ばす。寝た姿勢のまま、矢印が体に沿うかを見て合わせるためである。
+    # 体は動くので、向きが変わらなくても間隔を空けて置き直す。出せたかを返す。
+    def preview(heading : Float64, hips : Array(Int32), feet : Array(Int32), now : Time::Instant = Time.instant) : Bool
+      next_follow = @next_follow
+      return true if @previewing && heading == @preview_heading && next_follow && now < next_follow
+
+      placement = Usecase.place_along(@repository.body(hips, feet), heading)
+      # 置けない間は、前の置き場所のままにする。
+      return @previewing unless placement
+      return false unless @repository.show(Image.arrow, Image::WIDTH, Image::HEIGHT, placement)
+
+      @repository.fade(1.0)
+      @until = nil
+      @previewing = true
+      @preview_heading = heading
+      @next_follow = now + FOLLOW_INTERVAL
+      true
+    end
+
+    # 向きを決めている間の矢印を消す。出していなければ何もしない。
+    def end_preview : Nil
+      return unless @previewing
+      @previewing = false
+      @preview_heading = nil
+      @repository.hide
     end
 
     # 矢印を duration のあいだ出す。出せたかを返す。
@@ -49,6 +86,9 @@ module Marker
       end
       return false unless @repository.show(Image.arrow, Image::WIDTH, Image::HEIGHT, placement)
 
+      # 向きを決めている間の矢印は、固定した向きの矢印で置き換える。
+      @previewing = false
+      @preview_heading = nil
       @repository.fade(1.0)
       @until = now + duration
       @hips = hips
@@ -58,8 +98,10 @@ module Marker
     end
 
     def hide : Nil
-      return unless @until
+      return unless @until || @previewing
       @until = nil
+      @previewing = false
+      @preview_heading = nil
       @repository.hide
     end
 
@@ -130,6 +172,30 @@ module Marker
         dx.to_f32, dz.to_f32, 0_f32, center_z.to_f32,
       ]
       # 画像は縦が横の 3 倍である。幅で大きさを指定するので、長さから割り戻す。
+      Placement.new(matrix, (length * Image::WIDTH / Image::HEIGHT).to_f32)
+    end
+
+    # 決めた向きに沿って、板の置き方を決める。体の位置が読めなければ nil を返す。
+    #
+    # 矢印は腰から heading の向きへ伸ばす。腰が無ければ頭から伸ばす。
+    def self.place_along(body : Body, heading : Float64) : Placement?
+      return nil unless heading.finite?
+
+      hips = body.hips
+      head = body.head
+      origin = hips && hips.finite? ? hips : head
+      return nil unless origin && origin.finite?
+
+      feet = body.feet
+      floor = feet && feet.finite? ? Math.min(origin.y, feet.y) : origin.y
+      dx = Math.sin(heading)
+      dz = Math.cos(heading)
+      length = DEFAULT_LENGTH
+      matrix = StaticArray[
+        (-dz).to_f32, dx.to_f32, 0_f32, (origin.x + dx * length / 2.0).to_f32,
+        0_f32, 0_f32, 1_f32, (floor - DROP).to_f32,
+        dx.to_f32, dz.to_f32, 0_f32, (origin.z + dz * length / 2.0).to_f32,
+      ]
       Placement.new(matrix, (length * Image::WIDTH / Image::HEIGHT).to_f32)
     end
 
