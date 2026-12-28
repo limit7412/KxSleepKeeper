@@ -1309,7 +1309,14 @@ module KxSleepKeeper
         return false
       end
 
-      errors = @config.save(yield @config.current)
+      errors = begin
+        @config.save(yield @config.current)
+      rescue exception
+        # 権限や容量の不足で書けなかった。タブは止めずに、書けなかったことを 1 行へ出す。
+        Log.error(exception: exception) { "足の固定方向の設定を保存できなかった" }
+        note(Runtime::I18n.t("dashboard.settings.cannot_save"))
+        return false
+      end
       return true if errors.empty?
 
       Log.error { "足の固定方向の設定を保存できなかった: #{errors.join(" / ")}" }

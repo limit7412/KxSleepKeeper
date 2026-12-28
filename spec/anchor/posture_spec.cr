@@ -50,6 +50,37 @@ describe Anchor::Posture do
       posture.pose.should eq Anchor::Pose::Lying
     end
 
+    it "寝たと確定した後にトラッキングが途切れ、あいだの傾きで戻っても、起きたと見ない" do
+      posture = Anchor::Posture.new
+      start = Time.instant
+      posture.step(LYING, 10.seconds, start)
+      posture.step(LYING, 10.seconds, start + 10.seconds).should eq Anchor::Pose::Lying
+
+      posture.step(body(nil, nil), 10.seconds, start + 20.seconds).should be_nil
+      posture.step(RECLINED, 10.seconds, start + 21.seconds).should be_nil
+      posture.step(RECLINED, 10.seconds, start + 30.seconds).should be_nil
+      posture.pose.should eq Anchor::Pose::Lying
+
+      # 起き上がれば、途切れた後でも起きたと確定する。
+      posture.step(STANDING, 10.seconds, start + 31.seconds)
+      posture.step(STANDING, 10.seconds, start + 34.seconds).should eq Anchor::Pose::Upright
+    end
+
+    it "横になった形が見えている間に settle を呼ぶと、知らせずに寝たと確定する" do
+      posture = Anchor::Posture.new
+      start = Time.instant
+      posture.step(STANDING, 10.seconds, start)
+      posture.settle
+      posture.pose.should_not eq Anchor::Pose::Lying
+
+      posture.step(LYING, 10.seconds, start + 1.second)
+      posture.settle
+      posture.pose.should eq Anchor::Pose::Lying
+      posture.step(LYING, 10.seconds, start + 20.seconds).should be_nil
+      posture.step(STANDING, 10.seconds, start + 21.seconds)
+      posture.step(STANDING, 10.seconds, start + 24.seconds).should eq Anchor::Pose::Upright
+    end
+
     it "途中で起き上がったら、数え直す" do
       posture = Anchor::Posture.new
       start = Time.instant

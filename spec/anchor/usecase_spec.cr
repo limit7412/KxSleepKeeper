@@ -406,6 +406,30 @@ describe Anchor::Usecase do
       driver.reference.not_nil!.should be_close(0.5_f32, 1e-6)
     end
 
+    it "横になってから固定するまでの間に手で解除したら、起き上がって横になり直すまで固定しない" do
+      usecase, _, directory, events = build
+      usecase.settings = auto
+      start = Time.instant
+      usecase.anchor
+      usecase.step(start)
+      directory.current = FakeDirectory::LYING
+      usecase.step(start + 1.second)
+      usecase.release
+      usecase.step(start + 3.seconds)
+      usecase.step(start + 12.seconds)
+      usecase.step(start + 30.seconds)
+      usecase.anchored?.should be_false
+
+      directory.current = FakeDirectory::STANDING
+      usecase.step(start + 31.seconds)
+      usecase.step(start + 35.seconds)
+      directory.current = FakeDirectory::LYING
+      usecase.step(start + 36.seconds)
+      usecase.step(start + 47.seconds)
+      usecase.anchored?.should be_true
+      events.last.reason.should eq Anchor::Reason::Posture
+    end
+
     it "固定方向へ、空間の向きの違いを足してドライバへ渡す" do
       usecase, driver, directory, _ = build
       usecase.settings = auto

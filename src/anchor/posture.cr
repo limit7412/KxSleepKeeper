@@ -46,11 +46,22 @@ module Anchor
       @since = nil
     end
 
+    # いま横になった形が見えていれば、待つ長さを過ぎていなくても、寝たと確定する。
+    #
+    # 確定を知らせないので、これをきっかけに固定は起きない。
+    # 横になってから固定するまでの間に利用者が手で解除したとき、その解除を待ち時間の後で取り消さないために呼ぶ。
+    # 次に固定するのは、起き上がって横になり直したときである。
+    def settle : Nil
+      @pose = Pose::Lying if @seen.lying?
+    end
+
     # 体の位置を 1 つ渡す。確定した姿勢が替わったら、替わった先を返す。替わらなければ nil を返す。
     #
     # 位置が読めない間は、確定した姿勢を保つ。トラッキングを失っただけで解除しないためである。
     def step(body : Body, lie_after : Time::Span, now : Time::Instant = Time.instant) : Pose?
-      seen = Posture.classify(body, @seen)
+      # 位置が読めなかった直後は、見えていた姿勢が無い。あいだの傾きで戻ってきたときは、確定した姿勢を保つ。
+      # 保たないと、横になって固定した後にトラッキングが途切れ、上体を少し起こした形で戻っただけで、起きたと見てしまう。
+      seen = Posture.classify(body, @seen.unknown? ? @pose : @seen)
       if seen.unknown?
         @seen = seen
         @since = nil

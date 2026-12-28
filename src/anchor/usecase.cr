@@ -115,7 +115,11 @@ module Anchor
     end
 
     def release(reason : Reason = Reason::Manual) : Outcome
-      forget_pending if reason.manual?
+      if reason.manual?
+        forget_pending
+        # 横になってから固定するまでの間に手で解除したときも、起き上がるまで自動で固定し直さない。
+        @posture.settle
+      end
       outcome = try_release
       report(outcome, reason, @targets)
       outcome
