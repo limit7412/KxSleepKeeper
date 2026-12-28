@@ -14,7 +14,7 @@ module Dashboard
   # ボタンが押されたときの処理（press）、設定の変え方（change、input）は、どれも外から渡す。
   #
   # レーザーで押された位置は、直前に描いた画面の押せる場所と突き合わせる。
-  # ページの行き来はここで済ませ、設定の変更は change へ頼む。
+  # ページ（状態、設定、使い方）の行き来はここで済ませ、設定の変更は change へ頼む。
   class Usecase
     Log = ::Log.for("dashboard")
 
@@ -50,6 +50,9 @@ module Dashboard
       @drawn_page = Page::Status
       # 設定のページで開いているタブの名前。nil なら先頭のタブを開く。
       @tab = nil.as(String?)
+      # 使い方のページで開いているタブの名前。設定のページのタブとは別に覚える。
+      # 使い方を読んで設定へ戻ったときに、設定のページで開いていたタブを残すためである。
+      @guide_tab = nil.as(String?)
       @drawn_tab = nil.as(String?)
       # 開いているタブの何枚目を出しているか。
       @scroll = 0
@@ -78,6 +81,7 @@ module Dashboard
 
     getter page : Page
     getter tab : String?
+    getter guide_tab : String?
     getter scroll : Int32
     getter editing : String?
 
@@ -106,13 +110,13 @@ module Dashboard
 
     # 押されたときに行うことを、名前から実行する。
     def act(action : String) : Nil
-      place = {@page, @tab, @scroll}
+      place = {@page, @tab, @guide_tab, @scroll}
       # 何かを押したら、惰性で動いている欄は止める。
       @scroller.stop_glide
       perform(action)
       # ページ、タブ、枚のどれかが替わったら、中で送れる欄は先頭へ戻す。替えた先に同じ欄は無い。
       # 保存のように場所を替えない行動では、読んでいる位置を保つ。
-      @scroller.reset unless place == {@page, @tab, @scroll}
+      @scroller.reset unless place == {@page, @tab, @guide_tab, @scroll}
     end
 
     private def perform(action : String) : Nil
@@ -126,11 +130,21 @@ module Dashboard
         @scroll = 0
       when View::ACTION_CLOSE_SETTINGS
         close_settings(warned)
+      when View::ACTION_OPEN_GUIDE
+        @page = Page::Guide
+        @scroll = 0
+      when View::ACTION_CLOSE_GUIDE
+        @page = Page::Status
+        @scroll = 0
       else
         if line = OvrOverlaykit::Action.parse_inner(action)
           @scroller.position = line
         elsif name = OvrOverlaykit::Action.parse_tab(action)
-          @tab = name
+          if @page.guide?
+            @guide_tab = name
+          else
+            @tab = name
+          end
           @scroll = 0
         elsif sheet = OvrOverlaykit::Action.parse_scroll(action)
           @scroll = sheet
@@ -238,6 +252,7 @@ module Dashboard
       @drawn = nil
       @page = Page::Status
       @tab = nil
+      @guide_tab = nil
       @scroll = 0
       @scroller.reset
       @scroller.forget
@@ -273,7 +288,8 @@ module Dashboard
 
       snapshot = @snapshot.call
       notice = @close_warned ? @view.unsaved_notice : ""
-      unchanged = snapshot == @drawn && @page == @drawn_page && @tab == @drawn_tab
+      tab = @page.guide? ? @guide_tab : @tab
+      unchanged = snapshot == @drawn && @page == @drawn_page && tab == @drawn_tab
       same_place = @scroll == @drawn_scroll && @scroller.position == @drawn_inner
       return if unchanged && same_place && notice == @drawn_notice
 
@@ -286,7 +302,7 @@ module Dashboard
         return
       end
 
-      hits = @view.render(canvas, snapshot, @page, @tab, @scroll, notice, @scroller.position)
+      hits = @view.render(canvas, snapshot, @page, tab, @scroll, notice, @scroller.position)
       # 欄の終わりを越えて頼んだ位置は、実際に出した位置へ合わせる。合わせないと、戻すときに越えた分だけ余計に押すことになる。
       @scroller.sync
       if @repository.set_raw(handle, canvas.rgba, canvas.pixel_width, canvas.pixel_height)
@@ -295,7 +311,7 @@ module Dashboard
         @hits = hits
         @drawn = snapshot
         @drawn_page = @page
-        @drawn_tab = @tab
+        @drawn_tab = tab
         @drawn_scroll = @scroll
         @drawn_inner = @scroller.position
         @drawn_notice = notice

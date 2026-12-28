@@ -527,6 +527,99 @@ describe "Dashboard の設定のページ" do
   end
 end
 
+private def with_guide
+  guide = [
+    Dashboard::SettingsTab.new("guide.anchor", "足アンカー", [
+      Dashboard::Setting.new("", "固定と解除", Dashboard::SettingKind::Heading),
+      Dashboard::Setting.new("", "両手の A ボタンを押し続けます", Dashboard::SettingKind::Note),
+    ]),
+    Dashboard::SettingsTab.new("guide.height", "高さの保護", [
+      Dashboard::Setting.new("", "高さは自動で戻します", Dashboard::SettingKind::Note),
+    ]),
+  ]
+  with_settings.copy_with(guide: guide)
+end
+
+# 見出しの、設定のボタンの左にある、使い方を開くボタンの中心。
+private def guide_button
+  x, y = header_button
+  {x - Dashboard::View::HEADER_BUTTON_W - Dashboard::View::HEADER_BUTTON_GAP, y}
+end
+
+describe "Dashboard の使い方のページ" do
+  before_each { Runtime::I18n.locale = "ja" }
+  after_each { Runtime::I18n.locale = Runtime::I18n::DEFAULT_LOCALE }
+
+  it "使い方の中身が無ければ、使い方のボタンを出さない" do
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, with_settings)
+    canvas.texts.should_not contain("使い方")
+    hits.map(&.action).should_not contain(Dashboard::View::ACTION_OPEN_GUIDE)
+  end
+
+  it "使い方のボタンを押すと使い方のページへ移り、先頭のタブの文を出す" do
+    rig = Rig.new(with_guide)
+    rig.tick
+    rig.click(*guide_button)
+    rig.usecase.page.should eq(Dashboard::Page::Guide)
+
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, with_guide, Dashboard::Page::Guide)
+    canvas.texts.should contain("両手の A ボタンを押し続けます")
+    canvas.texts.should_not contain("高さは自動で戻します")
+    canvas.texts.should_not contain("直近の記録")
+    canvas.texts.should_not contain("保存")
+    hits.map(&.action).should contain(Dashboard::View::ACTION_CLOSE_GUIDE)
+  end
+
+  it "設定のボタンは、使い方のボタンがあっても右端で押せる" do
+    rig = Rig.new(with_guide)
+    rig.tick
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Settings)
+  end
+
+  it "タブを押すと、そのタブの文を出す。設定のページで開いていたタブは変えない" do
+    rig = Rig.new(with_guide)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_SETTINGS)
+    rig.act("tab:anchor")
+    rig.act(Dashboard::View::ACTION_CLOSE_SETTINGS)
+    rig.act(Dashboard::View::ACTION_OPEN_GUIDE)
+    rig.act("tab:guide.height")
+    rig.usecase.guide_tab.should eq("guide.height")
+    rig.usecase.tab.should eq("anchor")
+
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, with_guide, Dashboard::Page::Guide, "guide.height")
+    canvas.texts.should contain("高さは自動で戻します")
+    canvas.texts.should_not contain("両手の A ボタンを押し続けます")
+  end
+
+  it "戻るを押すと状態のページへ戻る。設定の変更は頼まない" do
+    rig = Rig.new(with_guide)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_GUIDE)
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+    rig.changed.should be_empty
+    rig.pressed.should be_empty
+  end
+
+  it "タブを作り直したら、状態のページから始める" do
+    rig = Rig.new(with_guide)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_GUIDE)
+    rig.act("tab:guide.height")
+    rig.overlay.quit = true
+    rig.tick(40.seconds)
+    rig.overlay.quit = false
+    rig.tick(80.seconds)
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+    rig.usecase.guide_tab.should be_nil
+  end
+end
+
 describe Dashboard::Icon do
   it "版の名前に -test が付くときだけ、色を入れ替える" do
     Dashboard::Icon.inverted?("0.1.0").should be_false

@@ -37,6 +37,8 @@ module Dashboard
     Status
     # 設定。
     Settings
+    # 使い方。操作の方法を、いまの設定に合わせて案内する。
+    Guide
   end
 
   # 画面へ出す、ある時点の内容。同じ値なら同じ画面になる。
@@ -52,5 +54,7 @@ module Dashboard
     rows : Array(Row),
     # 設定画面に並べるタブ。空なら設定のボタンを出さない。
     settings : Array(SettingsTab) = [] of SettingsTab,
-    settings_bar : SettingsBar = SettingsBar.new
+    settings_bar : SettingsBar = SettingsBar.new,
+    # 使い方のページに並べるタブ。空なら使い方のボタンを出さない。
+    guide : Array(SettingsTab) = [] of SettingsTab
 end

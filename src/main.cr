@@ -6,6 +6,7 @@ require "./anchor/usecase"
 require "./config/models"
 require "./config/repository"
 require "./config/usecase"
+require "./dashboard/guide"
 require "./dashboard/presenter"
 require "./dashboard/settings"
 require "./dashboard/usecase"
@@ -1141,6 +1142,7 @@ module KxSleepKeeper
         translate = ->(key : String, vars : Hash(String, String)) { Runtime::I18n.t(key, vars) }
         presenter = Dashboard::Presenter.new(translate)
         settings = build_dashboard_settings(translate)
+        guide = Dashboard::Guide.new(translate)
         font = Runtime::I18n.t("dashboard.font_family_windows")
         Dashboard::Usecase.new(
           Dashboard::SharedOpenVROverlay.new(
@@ -1160,7 +1162,7 @@ module KxSleepKeeper
             end
             canvas
           end,
-          -> { presenter.snapshot(dashboard_state, settings.tabs, settings.bar) },
+          -> { presenter.snapshot(dashboard_state, settings.tabs, settings.bar, guide.tabs(@config.current)) },
           -> { Dashboard::GdiplusCanvas.create(Dashboard::Icon::SIZE, Dashboard::Icon::SIZE).as(Dashboard::Canvas?) },
           # 押された操作は溜めておき、画面の 1 拍を抜けてから行う（step_dashboard）。
           ->(action : String) { @dashboard_actions << action; nil },

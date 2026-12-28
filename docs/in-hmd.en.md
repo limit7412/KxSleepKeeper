@@ -20,6 +20,16 @@ The tab has "Remember current height" and "Restore height now" buttons, which do
 If you do not want the tab, turn off "Show this tab in the SteamVR dashboard" under General in the settings and save.
 To bring the tab back afterwards, set `dashboard.enabled` to `true` in the config file and choose "Reload config" in the tray menu.
 
+### How to use page
+
+Press "How to use" at the top right of the tab to open a page that explains the controls.
+The page has three tabs: "Leg anchor", "Height" and "This screen".
+
+The text follows the saved settings.
+If you changed the long-press button, the hand or the hold time, the page shows the control after the change.
+If long press or haptics is turned off, or the arrow time is set to 0, that part is left out.
+For height protection, the page explains the current mode (off, record only or restore automatically).
+
 ### Settings page
 
 Press "Settings" at the top right of the tab to open the settings page.
