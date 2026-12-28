@@ -23,10 +23,14 @@ To bring the tab back afterwards, set `dashboard.enabled` to `true` in the confi
 ### How to use page
 
 Press "How to use" at the top right of the tab to open a page that explains the controls.
-The page has three tabs: "Leg anchor", "Height" and "This screen".
+The page has two tabs, "Leg anchor" and "Height". Each shows a figure on the left and short text on the right.
 
-The text follows the saved settings.
-If you changed the long-press button, the hand or the hold time, the page shows the control after the change.
+The figures show a person lying down, seen from above at an angle, to illustrate what you see in VR.
+The "Leg anchor" figure shows which controllers to hold and where the arrow appears at your feet.
+The "Height" figure shows the shifted floor and the direction it is restored in.
+
+The figures and the text follow the saved settings.
+If you changed the long-press button, the hand or the hold time, the page shows the control after the change, and the figure highlights only the controllers to hold.
 If long press or haptics is turned off, or the arrow time is set to 0, that part is left out.
 For height protection, the page explains the current mode (off, record only or restore automatically).
 

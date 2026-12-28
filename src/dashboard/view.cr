@@ -5,7 +5,7 @@ module Dashboard
   # 画面を描く。
   #
   # 描くだけで状態は持たない。同じ入力からは同じ画面ができる。
-  # ページは 3 つある。状態のページと、設定のページ、使い方のページ（どちらも view_settings.cr）である。
+  # ページは 3 つある。状態のページと、設定のページ、使い方のページ（view_settings.cr、view_guide.cr）である。
   # 描くのと同時に、押せる場所の一覧を返す。押されたときの処理は usecase.cr が行う。
   class View
     WIDTH  = 1024
@@ -70,7 +70,7 @@ module Dashboard
       if page.settings? && !snapshot.settings.empty?
         draw_settings(canvas, snapshot, hits, tab, scroll, notice, inner)
       elsif page.guide? && !snapshot.guide.empty?
-        draw_guide(canvas, snapshot, hits, tab, scroll)
+        draw_guide(canvas, snapshot, hits, tab)
       else
         header(canvas, snapshot, hits)
         cards(canvas, snapshot)
@@ -198,3 +198,4 @@ module Dashboard
 end
 
 require "./view_settings"
+require "./view_guide"

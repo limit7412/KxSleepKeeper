@@ -2,11 +2,7 @@ require "./overlaykit"
 require "./models"
 
 module Dashboard
-  # 設定のページ、使い方のページと、ページを行き来するボタン。View の続きである。
-  #
-  # 使い方のページは、設定のページと同じ部品で描く。タブに見出しと説明の行だけが並び、下の帯にボタンは無い。
-  # 何を並べるかは guide.cr が決める。
-  # 説明の行は、設定のページでは補足なので小さく薄い字で描くが、使い方のページでは本文なので、大きく濃い字で描く。
+  # 設定のページと、ページを行き来するボタン。View の続きである。
   #
   # 上にタブが並び、タブの中は見出しで項目をまとめ、下の帯に保存のボタンを置く。
   # 1 画面に収まらないタブは、下の帯のボタンで送る。
@@ -60,15 +56,6 @@ module Dashboard
       fit_margin: 1.0,
     )
 
-    # 使い方のページの字。説明の行を、本文の大きさと色で描く。
-    # 設定のページの部品は、見出しと説明の行を「補足」の大きさと色で描くので、その 2 つを本文のものへ差し替える。
-    GUIDE_THEME = THEME.copy_with(
-      type: THEME.type.copy_with(small: BODY_SIZE),
-      roles: THEME.roles.copy_with(muted: TEXT),
-    )
-    # 字を大きくした分、見出しと説明の行の高さを広げる。
-    GUIDE_STYLE = SETTINGS_STYLE.copy_with(heading_h: 42.0, note_line_h: 30.0, note_pad: 5.0)
-
     def self.set_action(key : String, direction : Int32) : String
       OvrOverlaykit::Action.set(key, direction)
     end
@@ -79,11 +66,6 @@ module Dashboard
       OvrOverlaykit::SettingsPage.new(
         WIDGETS, THEME, SETTINGS_STYLE,
         ->(on : Bool) { t(on ? "dashboard.settings.on" : "dashboard.settings.off") })
-    end
-
-    # 使い方のページ。部品の形は設定のページと同じで、字だけが違う。
-    getter guide_page : OvrOverlaykit::SettingsPage do
-      OvrOverlaykit::SettingsPage.new(WIDGETS, GUIDE_THEME, GUIDE_STYLE)
     end
 
     # 保存していない変更があるのに戻ろうとしたときに、下の帯へ出す文。
@@ -117,13 +99,6 @@ module Dashboard
       canvas.text(MARGIN, 44.0, t("dashboard.settings.title"), TITLE_SIZE, TEXT, bold: true)
       header_button(canvas, hits, t("dashboard.settings.close"), ACTION_CLOSE_SETTINGS)
       settings_page.render(canvas, hits, snapshot.settings, snapshot.settings_bar, tab, scroll, notice, inner)
-    end
-
-    # 使い方のページ。押せるのは、戻るボタン、タブ、枚を送るボタンだけである。
-    private def draw_guide(canvas : Canvas, snapshot : Snapshot, hits : Array(Hit), tab : String?, scroll : Int32) : Nil
-      canvas.text(MARGIN, 44.0, t("dashboard.guide.title"), TITLE_SIZE, TEXT, bold: true)
-      header_button(canvas, hits, t("dashboard.guide.close"), ACTION_CLOSE_GUIDE)
-      guide_page.render(canvas, hits, snapshot.guide, SettingsBar.new, tab, scroll)
     end
   end
 end

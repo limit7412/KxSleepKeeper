@@ -529,13 +529,12 @@ end
 
 private def with_guide
   guide = [
-    Dashboard::SettingsTab.new("guide.anchor", "足アンカー", [
-      Dashboard::Setting.new("", "固定と解除", Dashboard::SettingKind::Heading),
-      Dashboard::Setting.new("", "両手の A ボタンを押し続けます", Dashboard::SettingKind::Note),
-    ]),
-    Dashboard::SettingsTab.new("guide.height", "高さの保護", [
-      Dashboard::Setting.new("", "高さは自動で戻します", Dashboard::SettingKind::Note),
-    ]),
+    Dashboard::GuideTab.new(
+      "guide.anchor", "足アンカー", Dashboard::GuideFigure::Anchor, ["両手の A ボタンを押し続けます"],
+      captions: ["A を 2 秒", "矢印"], left: true, right: true, marker: true),
+    Dashboard::GuideTab.new(
+      "guide.height", "高さの保護", Dashboard::GuideFigure::Height, ["高さは自動で戻します"],
+      captions: ["ずれた床", "元の高さへ戻す"]),
   ]
   with_settings.copy_with(guide: guide)
 end
@@ -566,6 +565,8 @@ describe "Dashboard の使い方のページ" do
     canvas = Dashboard::RecordingCanvas.new
     hits = view.render(canvas, with_guide, Dashboard::Page::Guide)
     canvas.texts.should contain("両手の A ボタンを押し続けます")
+    canvas.texts.should contain("A を 2 秒")
+    canvas.texts.should contain("矢印")
     canvas.texts.should_not contain("高さは自動で戻します")
     canvas.texts.should_not contain("直近の記録")
     canvas.texts.should_not contain("保存")
@@ -593,7 +594,26 @@ describe "Dashboard の使い方のページ" do
     canvas = Dashboard::RecordingCanvas.new
     view.render(canvas, with_guide, Dashboard::Page::Guide, "guide.height")
     canvas.texts.should contain("高さは自動で戻します")
+    canvas.texts.should contain("ずれた床")
     canvas.texts.should_not contain("両手の A ボタンを押し続けます")
+  end
+
+  it "タブは画面のタブの位置で押せる" do
+    rig = Rig.new(with_guide)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_GUIDE)
+    rig.click(Dashboard::View::WIDTH * 0.75, Dashboard::View::TAB_TOP + Dashboard::View::TAB_H / 2)
+    rig.usecase.guide_tab.should eq("guide.height")
+  end
+
+  it "幅に収まらない文は折り返して、すべて描く" do
+    long = "あ" * 80
+    page = Dashboard::GuideTab.new("guide.anchor", "足アンカー", Dashboard::GuideFigure::Anchor, [long])
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, with_settings.copy_with(guide: [page]), Dashboard::Page::Guide)
+    parts = canvas.texts.select(&.starts_with?("あ"))
+    parts.size.should be > 1
+    parts.join.should eq(long)
   end
 
   it "戻るを押すと状態のページへ戻る。設定の変更は頼まない" do

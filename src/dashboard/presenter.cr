@@ -45,7 +45,7 @@ module Dashboard
     # guide は使い方のページの中身である（guide.cr）。渡さなければ、使い方のボタンを出さない。
     def snapshot(
       state : State, settings : Array(SettingsTab) = [] of SettingsTab, bar : SettingsBar = SettingsBar.new,
-      guide : Array(SettingsTab) = [] of SettingsTab,
+      guide : Array(GuideTab) = [] of GuideTab,
     ) : Snapshot
       Snapshot.new(
         note: "",

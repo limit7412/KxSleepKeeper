@@ -5,95 +5,75 @@ require "./models"
 module Dashboard
   # 使い方のページの中身。
   #
-  # 操作の方法を、いまの設定に合わせた文で並べる。長押しのボタンや秒数は設定で変えられるので、
-  # 決まった文を出すと、設定を変えた利用者に違う操作を教えることになる。
+  # 操作の方法を、VR 空間での見え方を描いた図と、短い文で案内する。
+  # 文と図は、いまの設定に合わせて作る。長押しのボタンや秒数は設定で変えられるので、
+  # 決まった内容を出すと、設定を変えた利用者に違う操作を教えることになる。
   # 読むのは保存してある設定で、設定のページで編集している途中の値ではない。動作に反映されているのは保存した値である。
   #
-  # 並べ方は設定のページと同じ部品（見出しと説明の行）に任せるので、行の一覧を作るだけで済む。
+  # ここは内容を決めるだけで、図と文の描き方は view_guide.cr が持つ。
   class Guide
     TAB_ANCHOR = "guide.anchor"
     TAB_HEIGHT = "guide.height"
-    TAB_SCREEN = "guide.screen"
 
     def initialize(@translate : Proc(String, Hash(String, String), String))
     end
 
     # 画面に並べるタブ。
-    def tabs(root : ::Config::Root) : Array(SettingsTab)
-      [
-        SettingsTab.new(TAB_ANCHOR, t("guide.tab.anchor"), anchor(root)),
-        SettingsTab.new(TAB_HEIGHT, t("guide.tab.height"), height(root)),
-        SettingsTab.new(TAB_SCREEN, t("guide.tab.screen"), screen),
-      ]
+    def tabs(root : ::Config::Root) : Array(GuideTab)
+      [anchor(root), height(root)]
     end
 
     private def t(key : String, vars = {} of String => String) : String
       @translate.call(key, vars)
     end
 
-    private def heading(label : String) : Setting
-      Setting.new("", label, SettingKind::Heading)
-    end
-
-    private def note(text : String) : Setting
-      Setting.new("", text, SettingKind::Note)
-    end
-
-    # 足の向きの固定。無効にしている間は、有効にする場所だけを案内する。
-    private def anchor(root : ::Config::Root) : Array(Setting)
-      return [heading(t("guide.anchor.toggle")), note(t("guide.anchor.disabled"))] unless root.anchor.enabled
+    # 足の向きの固定。無効にしている間は、有効にする場所だけを案内し、図に操作を描かない。
+    private def anchor(root : ::Config::Root) : GuideTab
+      label = t("guide.tab.anchor")
+      unless root.anchor.enabled
+        return GuideTab.new(TAB_ANCHOR, label, GuideFigure::Anchor, [t("guide.anchor.disabled")])
+      end
 
       press = root.input.long_press
-      sleep_follow = root.anchor.follow_sleep && root.sleep.oyasumivr.enabled
-      rows = [heading(t("guide.anchor.toggle"))]
-      rows << note(press.enabled ? hold(press) : t("guide.anchor.hold_disabled"))
-      rows << note(t("guide.anchor.buttons"))
-      rows << note(t("guide.anchor.follow_sleep")) if sleep_follow
+      hands = hands_of(press)
+      marker = root.anchor.marker_seconds > 0
+      lines = [press.enabled ? t("guide.anchor.hold.#{hands}", hold_vars(press)) : t("guide.anchor.hold_disabled")]
+      lines << t("guide.anchor.haptics") if press.haptics
+      lines << t("guide.anchor.marker", {"seconds" => number(root.anchor.marker_seconds)}) if marker
+      lines << t("guide.anchor.follow_sleep") if root.anchor.follow_sleep && root.sleep.oyasumivr.enabled
+      lines << t("guide.anchor.lying")
 
-      rows << heading(t("guide.anchor.result"))
-      rows << note(t("guide.anchor.haptics")) if press.haptics
-      if root.anchor.marker_seconds > 0
-        rows << note(t("guide.anchor.marker", {"seconds" => number(root.anchor.marker_seconds)}))
-      end
-      rows << note(t("guide.anchor.notice"))
-      rows << note(t("guide.anchor.lying"))
-      rows
+      GuideTab.new(
+        TAB_ANCHOR, label, GuideFigure::Anchor, lines,
+        captions: [press.enabled ? t("guide.figure.hold", hold_vars(press)) : "", marker ? t("guide.figure.marker") : ""],
+        left: press.enabled && hands != "right",
+        right: press.enabled && hands != "left",
+        marker: marker,
+      )
     end
 
-    # 長押しの操作を、設定のボタン、手、秒数で書く。
-    #
-    # 設定に知らない名前が入っていたときは、動作と同じく A と両手として扱う（main.cr の long_press_settings）。
-    private def hold(press : ::Config::LongPressSection) : String
+    # 長押しで押す手。設定に知らない名前が入っていたときは、動作と同じく両手として扱う（main.cr の long_press_settings）。
+    private def hands_of(press : ::Config::LongPressSection) : String
+      ::Config::Usecase::INPUT_HANDS.includes?(press.hands) ? press.hands : "both"
+    end
+
+    # 長押しのボタンと秒数。知らないボタンの名前は、動作と同じく A として扱う。
+    private def hold_vars(press : ::Config::LongPressSection) : Hash(String, String)
       button = ::Config::Usecase::INPUT_BUTTONS.includes?(press.button) ? press.button : "a"
-      hands = ::Config::Usecase::INPUT_HANDS.includes?(press.hands) ? press.hands : "both"
-      t("guide.anchor.hold.#{hands}", {
-        "button"  => t("settings.choice.input_button.#{button}"),
-        "seconds" => number(press.hold_seconds),
-      })
+      {"button" => t("settings.choice.input_button.#{button}"), "seconds" => number(press.hold_seconds)}
     end
 
-    private def height(root : ::Config::Root) : Array(Setting)
-      rows = [heading(t("guide.height.auto"))]
+    private def height(root : ::Config::Root) : GuideTab
       mode = ::Config::Usecase::HEIGHT_MODES.includes?(root.height.mode) ? root.height.mode : "observe"
-      rows << note(t("guide.height.mode.#{mode}"))
-      rows << note(t("guide.height.sleep_only")) if mode == "restore" && root.sleep.oyasumivr.enabled
+      lines = [t("guide.height.mode.#{mode}")]
+      lines << t("guide.height.sleep_only") if mode == "restore" && root.sleep.oyasumivr.enabled
+      lines << t("guide.height.remember")
+      lines << t("guide.height.restore")
 
-      rows << heading(t("guide.height.manual"))
-      rows << note(t("guide.height.remember"))
-      rows << note(t("guide.height.restore"))
-      rows << note(t("guide.height.where"))
-      rows
-    end
-
-    private def screen : Array(Setting)
-      [
-        heading(t("guide.screen.status")),
-        note(t("guide.screen.status_note")),
-        heading(t("guide.screen.settings")),
-        note(t("guide.screen.settings_save")),
-        note(t("guide.screen.settings_number")),
-        note(t("guide.screen.settings_back")),
-      ]
+      GuideTab.new(
+        TAB_HEIGHT, t("guide.tab.height"), GuideFigure::Height, lines,
+        captions: [t("guide.figure.shifted"), t("guide.figure.restore")],
+      )
     end
 
     # 秒数を文に入れる形へ直す。2.0 は「2」、2.5 は「2.5」と書く。
