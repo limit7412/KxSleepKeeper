@@ -20,6 +20,21 @@ The tab has "Remember current height" and "Restore height now" buttons, which do
 If you do not want the tab, turn off "Show this tab in the SteamVR dashboard" under General in the settings and save.
 To bring the tab back afterwards, set `dashboard.enabled` to `true` in the config file and choose "Reload config" in the tray menu.
 
+### How to use page
+
+Press "How to use" at the top right of the tab to open a page that explains the controls.
+The page has two tabs, "Leg anchor" and "Height". Each shows a figure on the left and short text on the right.
+
+The figures show a person lying down, seen from above at an angle, to illustrate what you see in VR.
+The "Leg anchor" figure shows which controllers to hold and where the arrow appears at your feet.
+The "Height" figure shows the shifted floor and the direction it is restored in.
+
+The figures and the text follow the saved settings.
+If you changed the long-press button, the hand or the hold time, the page shows the control after the change, and the figure highlights only the controllers to hold.
+If long press or haptics is turned off, or the arrow time is set to 0, that part is left out.
+With the "Full freeze" mode, the page says that the pose stays until you release, instead of saying that anchoring only works while lying down.
+For height protection, the page explains the current mode (off, record only or restore automatically).
+
 ### Settings page
 
 Press "Settings" at the top right of the tab to open the settings page.

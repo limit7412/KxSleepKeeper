@@ -13,6 +13,8 @@ module Dashboard
     # 押されたときに行うことの名前。usecase.cr がこの名前を見て処理する。
     ACTION_OPEN_SETTINGS  = "settings.open"
     ACTION_CLOSE_SETTINGS = "settings.close"
+    ACTION_OPEN_GUIDE     = "guide.open"
+    ACTION_CLOSE_GUIDE    = "guide.close"
     # 設定の操作は "set:<行の名前>:<向き>" の形にする。向きは -1（前、減らす）、0（切り替え、押す）、1（次、増やす）。
     ACTION_SET_PREFIX = OvrOverlaykit::Action::SET_PREFIX
     # タブを切り替える行動は "tab:<タブの名前>" の形にする。
@@ -26,6 +28,8 @@ module Dashboard
 
     HEADER_BUTTON_W = 132.0
     HEADER_BUTTON_H =  40.0
+    # 見出しにボタンを並べるときの間隔。
+    HEADER_BUTTON_GAP = 12.0
 
     TAB_TOP     =  80.0
     TAB_H       =  42.0
@@ -74,9 +78,11 @@ module Dashboard
       settings_page.sheet_count(canvas, snapshot.settings, tab)
     end
 
-    # 見出しの右端に置くボタン。
-    private def header_button(canvas : Canvas, hits : Array(Hit), label : String, action : String) : Nil
-      x = WIDTH - MARGIN - HEADER_BUTTON_W
+    # 見出しの右に置くボタン。right はボタンの右端で、省くと画面の右端へ寄せる。
+    private def header_button(
+      canvas : Canvas, hits : Array(Hit), label : String, action : String, right : Float64 = WIDTH - MARGIN,
+    ) : Nil
+      x = right - HEADER_BUTTON_W
       y = 44.0 - HEADER_BUTTON_H / 2
       WIDGETS.button(canvas, x, y, HEADER_BUTTON_W, HEADER_BUTTON_H, label)
       hits << Hit.new(x, y, HEADER_BUTTON_W, HEADER_BUTTON_H, action)

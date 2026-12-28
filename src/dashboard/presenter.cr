@@ -42,8 +42,10 @@ module Dashboard
     end
 
     # settings と bar は設定画面の中身である（settings.cr）。渡さなければ、設定のボタンを出さない。
+    # guide は使い方のページの中身である（guide.cr）。渡さなければ、使い方のボタンを出さない。
     def snapshot(
       state : State, settings : Array(SettingsTab) = [] of SettingsTab, bar : SettingsBar = SettingsBar.new,
+      guide : Array(GuideTab) = [] of GuideTab,
     ) : Snapshot
       Snapshot.new(
         note: "",
@@ -58,6 +60,7 @@ module Dashboard
         rows: state.history.reverse.map { |record| row(record) },
         settings: settings,
         settings_bar: bar,
+        guide: guide,
       )
     end
 

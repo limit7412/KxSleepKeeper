@@ -37,7 +37,32 @@ module Dashboard
     Status
     # 設定。
     Settings
+    # 使い方。操作の方法を、いまの設定に合わせて案内する。
+    Guide
   end
+
+  # 使い方のページの図の種類。
+  enum GuideFigure
+    # 足の向きの固定。寝ている人、長押しするコントローラー、足元の矢印を描く。
+    Anchor
+    # 高さの保護。寝ている人と、ずれた床、戻す向きを描く。
+    Height
+  end
+
+  # 使い方のページのタブ 1 つ。VR 空間での見え方を描いた図と、短い文を持つ。
+  #
+  # lines は図の横に並べる文、captions は図の中に添える短い文字である。
+  # left と right は、長押しで押すコントローラーを図で目立たせるかを表す。
+  # marker は、足元の矢印を図に描くかを表す。
+  record GuideTab,
+    key : String,
+    label : String,
+    figure : GuideFigure,
+    lines : Array(String),
+    captions : Array(String) = [] of String,
+    left : Bool = false,
+    right : Bool = false,
+    marker : Bool = false
 
   # 画面へ出す、ある時点の内容。同じ値なら同じ画面になる。
   #
@@ -52,5 +77,7 @@ module Dashboard
     rows : Array(Row),
     # 設定画面に並べるタブ。空なら設定のボタンを出さない。
     settings : Array(SettingsTab) = [] of SettingsTab,
-    settings_bar : SettingsBar = SettingsBar.new
+    settings_bar : SettingsBar = SettingsBar.new,
+    # 使い方のページに並べるタブ。空なら使い方のボタンを出さない。
+    guide : Array(GuideTab) = [] of GuideTab
 end

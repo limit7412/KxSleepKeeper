@@ -5,7 +5,7 @@ module Dashboard
   # 画面を描く。
   #
   # 描くだけで状態は持たない。同じ入力からは同じ画面ができる。
-  # ページは 2 つある。状態のページと、設定のページ（view_settings.cr）である。
+  # ページは 3 つある。状態のページと、設定のページ、使い方のページ（view_settings.cr、view_guide.cr）である。
   # 描くのと同時に、押せる場所の一覧を返す。押されたときの処理は usecase.cr が行う。
   class View
     WIDTH  = 1024
@@ -66,9 +66,11 @@ module Dashboard
       # 設定のページを描かない画面では、前に描いた欄の様子を残さない。
       settings_page.forget
       hits = [] of Hit
-      # 設定の項目が無いのに設定のページを頼まれたら、状態のページを出す。戻るボタンしか無い画面になる。
+      # 中身が無いのに設定や使い方のページを頼まれたら、状態のページを出す。戻るボタンしか無い画面になる。
       if page.settings? && !snapshot.settings.empty?
         draw_settings(canvas, snapshot, hits, tab, scroll, notice, inner)
+      elsif page.guide? && !snapshot.guide.empty?
+        draw_guide(canvas, snapshot, hits, tab)
       else
         header(canvas, snapshot, hits)
         cards(canvas, snapshot)
@@ -93,13 +95,18 @@ module Dashboard
       end
     end
 
-    # 見出しの右端には、設定のページを開くボタンを置く。補足はその左へ寄せる。
+    # 見出しの右端には、設定のページを開くボタンを置き、その左に使い方のページを開くボタンを置く。
+    # 補足はさらに左へ寄せる。
     private def header(canvas : Canvas, snapshot : Snapshot, hits : Array(Hit)) : Nil
       canvas.text(MARGIN, 44.0, TITLE, TITLE_SIZE, TEXT, bold: true)
       right = WIDTH - MARGIN
       unless snapshot.settings.empty?
-        header_button(canvas, hits, t("dashboard.settings.open"), ACTION_OPEN_SETTINGS)
-        right -= HEADER_BUTTON_W + 16.0
+        header_button(canvas, hits, t("dashboard.settings.open"), ACTION_OPEN_SETTINGS, right)
+        right -= HEADER_BUTTON_W + HEADER_BUTTON_GAP
+      end
+      unless snapshot.guide.empty?
+        header_button(canvas, hits, t("dashboard.guide.open"), ACTION_OPEN_GUIDE, right)
+        right -= HEADER_BUTTON_W + HEADER_BUTTON_GAP
       end
       return if snapshot.note.empty?
 
@@ -191,3 +198,4 @@ module Dashboard
 end
 
 require "./view_settings"
+require "./view_guide"
