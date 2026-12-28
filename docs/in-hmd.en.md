@@ -62,6 +62,13 @@ Numbers are changed with the buttons on either side. Pressing the value itself o
 If the config file is reloaded while the settings page is open and you have not edited anything, the page switches to the reloaded values.
 If you are in the middle of editing, the page keeps your values and tells you at the bottom that the config file changed. Saving then overwrites the file with what the page shows.
 
+### Update page
+
+Press "Update" at the top right of the tab to open the app update page.
+You can check for a new version, download it, and apply it without taking off the HMD.
+The "Update" button is highlighted while a new version has been found.
+See [Updates](update.en.md) for the steps.
+
 ## XSOverlay notifications
 
 If [XSOverlay](https://store.steampowered.com/app/1173510/XSOverlay/) is running on the same PC, the following are shown inside the HMD.

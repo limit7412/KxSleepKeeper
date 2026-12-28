@@ -43,7 +43,32 @@ module Dashboard
     Direction
     # 足の向きの固定に使うドライバの導入と取り外し。
     Driver
+    # 本体の更新の確認、ダウンロード、適用。
+    Update
   end
+
+  # 更新のページの内容。
+  #
+  # 左のボタンは確認、右のボタンは次に進める操作（ダウンロードか適用）である。
+  # 右のボタンは進み具合で役目が替わるので、押されたときに伝える名前も一緒に持つ。
+  # 押せないボタンも出す。いま何が進んでいるのかを、ボタンの字で伝えるためである。
+  record UpdatePanel,
+    value : String,
+    tone : Tone,
+    detail : String,
+    lines : Array(String),
+    notes : Array(String),
+    check_label : String,
+    can_check : Bool,
+    next_label : String,
+    next_action : String,
+    can_next : Bool,
+    # 右のボタンが、本体を入れ替えて起動し直す操作か。真なら 2 回押して行う。
+    restarts : Bool = false,
+    # 利用者が進められる更新があるか。真の間は、状態のページの「更新」のボタンを目立たせる。
+    attention : Bool = false,
+    # ダウンロードや適用の結末。無ければ空にする。
+    notice : String = ""
 
   # ドライバのページの内容。
   #
@@ -133,5 +158,7 @@ module Dashboard
     # 足の固定方向を決める画面の内容。nil の間は、その画面を出さない。
     aim : AimPage? = nil,
     # ドライバのページの内容。nil の間は、そのページも、開くボタンも出さない。
-    driver : DriverPanel? = nil
+    driver : DriverPanel? = nil,
+    # 更新のページの内容。nil の間は、そのページも、開くボタンも出さない。
+    update : UpdatePanel? = nil
 end

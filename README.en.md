@@ -78,7 +78,7 @@ See [Display and notifications inside the HMD](docs/in-hmd.en.md).
 ### Updates
 
 KxSleepKeeper checks for a new version at startup and every 24 hours, and shows a balloon when one is available.
-You download and apply it from the tray menu.
+You download and apply it from the tray menu or from "Update" in the dashboard tab.
 
 See [Updates](docs/update.en.md).
 

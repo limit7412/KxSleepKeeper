@@ -27,7 +27,51 @@ module Dashboard
     # 足の固定方向を決めている間の内容。決める画面を使えない間は nil にする。
     aim : AimState? = nil,
     # ドライバの導入の様子。読めない間は nil にする。
-    driver : DriverState? = nil
+    driver : DriverState? = nil,
+    # 本体の更新の様子。更新のページを出さない間は nil にする。
+    update : UpdateState? = nil
+
+  # 本体の更新が、いまどこまで進んでいるか。
+  enum UpdatePhase
+    # まだ確認していない。
+    Unchecked
+    # 確認している最中である。
+    Checking
+    # 実行中の版が最新である。
+    UpToDate
+    # 新しい版が出ており、ダウンロードできる。
+    Available
+    # 新しい版が出ているが、実行ファイルが添付されていないか、照合に使う値が無い。
+    NoAsset
+    # ダウンロードしている最中である。
+    Downloading
+    # ダウンロードと照合が済んでいる。何もしなければ次の起動で置き換わる。
+    Staged
+    # リリースの一覧を取れなかった。
+    Unreachable
+    # 一覧を集めきれず、最新かどうかを言い切れない。
+    Incomplete
+    # 実行中の版を比べられない。手元でビルドした版がこれにあたる。
+    Unknown
+    # 置き換えに失敗し、実行ファイルが正規のパスに無い。
+    Broken
+  end
+
+  # 本体の更新の、ある時点の状態。
+  record UpdateState,
+    phase : UpdatePhase,
+    # 実行中の版。
+    version : String,
+    # 追っているチャンネル（stable か test）。
+    channel : String,
+    # 見つけた、またはダウンロードした版のタグ。無ければ nil。
+    tag : String? = nil,
+    # 自動の確認を行っているか。
+    auto_check : Bool = true,
+    # 今のチャンネルの確認が最後に終わった時刻。まだなら nil。
+    checked_at : Time? = nil,
+    # 確認、ダウンロード、適用の結末。
+    notice : String = ""
 
   # ドライバの導入の、ある時点の状態。
   record DriverState,
@@ -86,6 +130,10 @@ module Dashboard
     # ドライバのページの操作。
     ACTION_DRIVER_INSTALL = "driver.install"
     ACTION_DRIVER_REMOVE  = "driver.remove"
+    # 更新のページの操作。
+    ACTION_UPDATE_CHECK    = "update.check"
+    ACTION_UPDATE_DOWNLOAD = "update.download"
+    ACTION_UPDATE_APPLY    = "update.apply"
 
     def initialize(@translate : Proc(String, Hash(String, String), String))
     end
@@ -113,7 +161,80 @@ module Dashboard
         direction: state.anchor ? direction(state.direction) : nil,
         aim: state.anchor ? aim(state.aim) : nil,
         driver: driver(state.driver),
+        update: update(state.update),
       )
+    end
+
+    # 更新のページの内容。
+    private def update(state : UpdateState?) : UpdatePanel?
+      return nil unless state
+
+      phase = state.phase
+      vars = {"version" => state.tag || ""}
+      value, tone, detail = update_summary(phase, vars)
+      busy = phase.checking? || phase.downloading?
+      next_label, next_action, can_next =
+        case phase
+        when .staged?      then {t("dashboard.update.apply"), ACTION_UPDATE_APPLY, true}
+        when .downloading? then {t("dashboard.update.downloading_button"), ACTION_UPDATE_DOWNLOAD, false}
+        else                    {t("dashboard.update.download"), ACTION_UPDATE_DOWNLOAD, phase.available?}
+        end
+
+      UpdatePanel.new(
+        value: value,
+        tone: tone,
+        detail: detail,
+        lines: [
+          t("dashboard.update.current", {"value" => state.version}),
+          t("dashboard.update.channel", {"value" => t("settings.choice.update_channel.#{state.channel}")}),
+          t(state.auto_check ? "dashboard.update.auto_on" : "dashboard.update.auto_off"),
+          update_checked(state.checked_at),
+        ],
+        notes: [t("dashboard.update.note_flow"), t("dashboard.update.note_restart"), t("dashboard.update.note_settings")],
+        check_label: t(phase.checking? ? "dashboard.update.checking_button" : "dashboard.update.check"),
+        # 実行ファイルが無い間は確認もさせない。見つけても進める先が無い。
+        can_check: !busy && !phase.broken?,
+        next_label: next_label,
+        next_action: next_action,
+        can_next: can_next,
+        restarts: phase.staged?,
+        attention: phase.available? || phase.staged?,
+        notice: state.notice,
+      )
+    end
+
+    private def update_checked(at : Time?) : String
+      return t("dashboard.update.checked_never") unless at
+
+      t("dashboard.update.checked_at", {"value" => at.to_s("%m-%d %H:%M")})
+    end
+
+    # 更新の進み具合を、見出し、良し悪し、添える 1 行へ直す。
+    private def update_summary(phase : UpdatePhase, vars : Hash(String, String)) : {String, Tone, String}
+      case phase
+      in .unchecked?
+        {t("dashboard.update.unchecked"), Tone::Muted, t("dashboard.update.unchecked_detail")}
+      in .checking?
+        {t("dashboard.update.checking"), Tone::Muted, t("dashboard.update.checking_detail")}
+      in .up_to_date?
+        {t("dashboard.update.up_to_date"), Tone::Ok, t("dashboard.update.up_to_date_detail")}
+      in .available?
+        {t("dashboard.update.available", vars), Tone::Accent, t("dashboard.update.available_detail")}
+      in .no_asset?
+        {t("dashboard.update.available", vars), Tone::Warn, t("dashboard.update.no_asset_detail")}
+      in .downloading?
+        {t("dashboard.update.downloading", vars), Tone::Accent, t("dashboard.update.downloading_detail")}
+      in .staged?
+        {t("dashboard.update.staged", vars), Tone::Ok, t("dashboard.update.staged_detail")}
+      in .unreachable?
+        {t("dashboard.update.unreachable"), Tone::Warn, t("dashboard.update.unreachable_detail")}
+      in .incomplete?
+        {t("dashboard.update.incomplete"), Tone::Warn, t("dashboard.update.incomplete_detail")}
+      in .unknown?
+        {t("dashboard.update.unknown"), Tone::Muted, t("dashboard.update.unknown_detail")}
+      in .broken?
+        {t("dashboard.update.broken"), Tone::Ng, t("dashboard.update.broken_detail")}
+      end
     end
 
     # ドライバのページの内容。
