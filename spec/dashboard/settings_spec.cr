@@ -90,6 +90,19 @@ describe Dashboard::Settings do
     config.current.height.min_correction_m.should eq 0.125
   end
 
+  it "手で書いた細かい値の欄へ、丸めると同じになる値を打ったら、打った値を保存する" do
+    stored = Config::Root.default
+    stored.height.min_correction_m = 0.125
+    form, config, _ = settings_form(stored.to_json)
+    row(form, "height.min_correction_m").value.should eq "0.13"
+
+    type(form, "height.min_correction_m", "0.13")
+    form.dirty?.should be_true
+    press(form, Dashboard::SETTINGS_SAVE)
+    config.current.height.min_correction_m.should eq 0.13
+    form.dirty?.should be_false
+  end
+
   it "押した値は下書きへ入るだけで、保存を押したときに書いて反映する" do
     form, config, repository = settings_form
     applied = [] of Config::Root

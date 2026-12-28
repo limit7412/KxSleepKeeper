@@ -55,6 +55,8 @@ module Dashboard
       @draft = @base.dup_snapshot
       # 編集中に、設定が外（設定ファイルの再読み込み）で変わったか。
       @external = false
+      # 画面で動かした小数の行の名前。動かしていない行は、設定ファイルにあった値をそのまま書き戻す。
+      @moved = Set(String).new
       reset_draft
     end
 
@@ -210,6 +212,7 @@ module Dashboard
       @rows << Setting.new(key, label, SettingKind::Stepper, value: shown, edit: shown)
       @press[key] = ->(direction : Int32) do
         @numbers[key] = ((@numbers[key]? || min) + direction * pitch).clamp(min, max)
+        @moved << key
         touch
       end
       @type[key] = ->(text : String) do
@@ -217,6 +220,7 @@ module Dashboard
         if typed && typed.finite?
           # 整数へ直す前に範囲へ収める。大きな値をそのまま直すと、桁あふれで例外になる。
           @numbers[key] = scaled(typed.clamp(range.begin, range.end))
+          @moved << key
           touch
         else
           @message = invalid_number(label, text)
@@ -232,9 +236,14 @@ module Dashboard
     #
     # 設定ファイルに 0.125 のような細かい値を手で書いてあるとき、画面の刻みへ丸めた値を返すと、
     # 何も押していないのに「保存していない変更がある」ことになり、保存すると値も変わってしまう。
+    #
+    # 動かしたかどうかは、行ごとの印で見る。丸めた値が同じかどうかでは見ない。
+    # 0.125 の欄へ 0.13 と打った場合、丸めた値は同じでも、利用者は 0.13 を選んでいる。
     private def decimal_value(key : String, original : Float64) : Float64
-      number = @numbers[key]? || scaled(original)
-      number == scaled(original) ? original : number.to_f / DECIMAL_SCALE
+      number = @numbers[key]?
+      return original unless number && @moved.includes?(key)
+
+      number.to_f / DECIMAL_SCALE
     end
 
     # 以降はタブである。
@@ -305,6 +314,7 @@ module Dashboard
       @checks.clear
       @choices.clear
       @numbers.clear
+      @moved.clear
 
       height = @draft.height
       @choices["height.mode"] = height.mode
