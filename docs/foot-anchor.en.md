@@ -15,26 +15,51 @@ See "Removing the driver" for how to recover if SteamVR stops starting.
 
 ## Installing the driver
 
-1. Extract the release zip (`KxSleepKeeper-<version>.zip`) to a place you will not move later. SteamVR records the location of the extracted folder, and stops loading the driver if the folder moves.
-2. Quit SteamVR.
-3. Open PowerShell in the extracted folder and run:
+The driver is included in the app's exe, and you can install it from the SteamVR dashboard.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File install-driver.ps1
-   ```
+1. Press "Driver" on the KxSleepKeeper tab of the dashboard.
+2. Press "Install driver".
+3. Restart SteamVR.
 
-4. Start SteamVR. The driver is registered if the log (`%APPDATA%\KxSleepKeeper\logs\`) contains "ドライバとつながった" (connected to the driver).
+Installing writes the driver files to `%APPDATA%\KxSleepKeeper\drivers\<version>\` and registers that folder with SteamVR.
+SteamVR loads drivers only when it starts, so the page shows "Restart needed" until you restart it.
+After the restart, the driver is loaded if the same page shows "Running".
+
+"Install the leg anchor driver" in the tray menu does the same thing, and is available even when SteamVR is not running.
+
+## Updating the driver
+
+After the app is updated, it switches the registered driver to the same version the next time the app starts.
+The new driver is loaded the next time SteamVR starts after that.
+Until then the previous driver keeps running, and it stays usable as long as the protocol is the same.
+When a version changes the protocol, the leg anchor card shows "Restart needed"; restart SteamVR.
+
+Only a driver installed from the dashboard or the tray menu is switched automatically.
+For a driver registered from the release zip with `install-driver.ps1`, the driver page shows "Update driver".
+Pressing it removes the registration of the zip's folder and registers the version included in the app.
 
 ## Removing the driver
 
-Quit SteamVR and run this in the same folder:
+Press "Remove" twice on the driver page, or choose "Remove the leg anchor driver" in the tray menu.
+The registration is removed, and the driver is no longer loaded after SteamVR restarts.
+
+If SteamVR stops starting, you cannot open the dashboard.
+In that case, start `KxSleepKeeper.exe` from the desktop and remove the driver from the tray menu.
+
+If the app is not usable either, open `%LOCALAPPDATA%\openvr\openvrpaths.vrpath` in a text editor and delete the line ending with `kxsleepkeeper` from the `external_drivers` array.
+Turning `kxsleepkeeper` off in the SteamVR settings (Startup / Shutdown → Manage Add-ons) also stops it from loading.
+
+### Registering by hand from the zip
+
+The release zip also contains the driver and `install-driver.ps1`.
+Extract the zip to a place you will not move later, quit SteamVR, and run this in the extracted folder:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install-driver.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File install-driver.ps1
 ```
 
-If you cannot use the script, open `%LOCALAPPDATA%\openvr\openvrpaths.vrpath` in a text editor and delete the line ending with `kxsleepkeeper` from the `external_drivers` array.
-Turning `kxsleepkeeper` off in the SteamVR settings (Startup / Shutdown → Manage Add-ons) also stops it from loading.
+Add `-Uninstall` to remove the registration.
+A driver registered this way is not switched automatically when the app is updated.
 
 ## Locking and releasing
 

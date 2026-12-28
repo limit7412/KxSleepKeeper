@@ -26,6 +26,11 @@ module Runtime
       File.join(data_directory, "kxsleepkeeper.vrmanifest")
     end
 
+    # 導入したドライバを書き出すフォルダ。版ごとのフォルダをこの下に作る。
+    def self.driver_directory : String
+      File.join(data_directory, "drivers")
+    end
+
     # 起動した実行ファイルの絶対パス。
     # vrmanifest の binary_path_windows と、移動の検知に使う。
     def self.executable_path : String

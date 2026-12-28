@@ -1,4 +1,5 @@
 require "../anchor/models"
+require "../driver/models"
 require "../height/models"
 require "../height/usecase"
 require "../oyasumivr/models"
@@ -24,7 +25,21 @@ module Dashboard
     # 足の固定方向。足の向きの固定を無効にしている間は nil にする。
     direction : DirectionState? = nil,
     # 足の固定方向を決めている間の内容。決める画面を使えない間は nil にする。
-    aim : AimState? = nil
+    aim : AimState? = nil,
+    # ドライバの導入の様子。読めない間は nil にする。
+    driver : DriverState? = nil
+
+  # ドライバの導入の、ある時点の状態。
+  record DriverState,
+    status : Driver::Status,
+    # 動いているドライバとつながっているか。足の向きの固定を無効にしている間は Unknown のままである。
+    link : Anchor::Link,
+    # SteamVR につながっているか。
+    steamvr : Bool,
+    # 本体の版。
+    version : String,
+    # 導入や取り外しの結末。
+    notice : String = ""
 
   # 足の向きの固定の、ある時点の状態。
   record AnchorState,
@@ -68,6 +83,9 @@ module Dashboard
     ACTION_AIM_FIT   = "aim.fit"
     ACTION_AIM_RESET = "aim.reset"
     ACTION_AIM_SAVE  = "aim.save"
+    # ドライバのページの操作。
+    ACTION_DRIVER_INSTALL = "driver.install"
+    ACTION_DRIVER_REMOVE  = "driver.remove"
 
     def initialize(@translate : Proc(String, Hash(String, String), String))
     end
@@ -80,7 +98,7 @@ module Dashboard
     ) : Snapshot
       Snapshot.new(
         note: "",
-        cards: [tracking(state), height(state), anchor(state.anchor), sleep(state.oyasumivr)].compact,
+        cards: [tracking(state), height(state), anchor(state.anchor, state.driver), sleep(state.oyasumivr)].compact,
         buttons: [
           Button.new(t("tray.menu.remember_height"), ACTION_REMEMBER),
           Button.new(t("tray.menu.restore_height"), ACTION_RESTORE),
@@ -94,7 +112,92 @@ module Dashboard
         guide: guide,
         direction: state.anchor ? direction(state.direction) : nil,
         aim: state.anchor ? aim(state.aim) : nil,
+        driver: driver(state.driver),
       )
+    end
+
+    # ドライバのページの内容。
+    private def driver(state : DriverState?) : DriverPanel?
+      return nil unless state
+
+      status = state.status
+      value, tone, detail = driver_summary(state)
+      lines = [t("dashboard.driver.version", {"value" => state.version})]
+      if path = status.path
+        lines << t("dashboard.driver.path", {"value" => path})
+      end
+
+      # 導入できない理由があれば、それを先に出す。
+      detail = t("dashboard.driver.not_bundled") unless status.bundled
+      detail = t("dashboard.driver.steamvr_not_found") unless status.steamvr_found
+
+      DriverPanel.new(
+        value: value,
+        tone: tone,
+        detail: detail,
+        lines: lines,
+        notes: [t("dashboard.driver.note_restart"), t("dashboard.driver.note_recover")],
+        install_label: t(driver_install_key(status.registration)),
+        can_install: status.bundled && status.steamvr_found && !status.registration.current?,
+        remove_label: t("dashboard.driver.remove"),
+        can_remove: status.steamvr_found && !status.registration.none?,
+        notice: state.notice,
+      )
+    end
+
+    private def driver_install_key(registration : Driver::Registration) : String
+      case registration
+      in .none?              then "dashboard.driver.install"
+      in .current?           then "dashboard.driver.installed"
+      in .stale?, .external? then "dashboard.driver.update"
+      end
+    end
+
+    # ドライバの状態を、見出し、良し悪し、添える 1 行へ直す。
+    #
+    # 登録の様子と、動いているドライバとのつながりを合わせて見る。
+    # 登録は次の起動から働くもので、つながりはいま動いているものを表す。2 つが食い違う間は、再起動を待っている。
+    private def driver_summary(state : DriverState) : {String, Tone, String}
+      status = state.status
+      case status.registration
+      in .none?
+        if status.restart_pending
+          {t("dashboard.driver.removed"), Tone::Warn, t("dashboard.driver.removed_detail")}
+        else
+          {t("dashboard.driver.none"), Tone::Muted, t("dashboard.driver.none_detail")}
+        end
+      in .stale?
+        {t("dashboard.driver.stale"), Tone::Warn, t("dashboard.driver.stale_detail")}
+      in .external?
+        case state.link
+        in .ready?        then {t("dashboard.driver.ready"), Tone::Ok, t("dashboard.driver.external_detail")}
+        in .incompatible? then {t("dashboard.driver.incompatible"), Tone::Ng, t("dashboard.driver.incompatible_detail")}
+        in .unknown?, .missing?
+          {t("dashboard.driver.registered"), Tone::Muted, t("dashboard.driver.external_detail")}
+        end
+      in .current?
+        driver_current(state)
+      end
+    end
+
+    private def driver_current(state : DriverState) : {String, Tone, String}
+      waiting = {t("dashboard.driver.waiting"), Tone::Warn, t("dashboard.driver.waiting_detail")}
+      case state.link
+      in .ready?
+        # 動いているのは入れ替える前の版である。通信の形式が同じなので、そのまま使える。
+        return {t("dashboard.driver.ready"), Tone::Ok, t("dashboard.driver.ready_pending_detail")} if state.status.restart_pending
+
+        {t("dashboard.driver.ready"), Tone::Ok, t("dashboard.driver.ready_detail")}
+      in .incompatible?
+        waiting
+      in .missing?
+        # SteamVR が動いているのに応答が無い。登録したあと、まだ起動し直していない。
+        state.steamvr ? waiting : {t("dashboard.driver.registered"), Tone::Muted, t("dashboard.driver.registered_detail")}
+      in .unknown?
+        return waiting if state.status.restart_pending
+
+        {t("dashboard.driver.registered"), Tone::Muted, t("dashboard.driver.registered_detail")}
+      end
     end
 
     # 足の固定方向の帯。
@@ -190,18 +293,33 @@ module Dashboard
     end
 
     # 足の向きの固定の札。設定で無効にしている間は出さない。
-    private def anchor(state : AnchorState?) : Card?
+    #
+    # ドライバが応答しない間は、登録の様子に合わせて、次に行うことを添える。
+    private def anchor(state : AnchorState?, driver : DriverState? = nil) : Card?
       return nil unless state
 
+      registration = driver.try(&.status.registration)
       mode = state.mode.direction? ? t("dashboard.anchor.mode_direction") : t("dashboard.anchor.mode_freeze")
       value, tone, detail =
         case state.link
         in .unknown?
           {t("dashboard.anchor.unknown"), Tone::Muted, mode}
         in .missing?
-          {t("dashboard.anchor.driver_missing"), Tone::Warn, t("dashboard.anchor.driver_missing_detail")}
+          if registration.nil?
+            {t("dashboard.anchor.driver_missing"), Tone::Warn, t("dashboard.anchor.driver_missing_detail")}
+          elsif registration.none?
+            {t("dashboard.anchor.driver_missing"), Tone::Warn, t("dashboard.anchor.driver_install_hint")}
+          else
+            {t("dashboard.anchor.driver_waiting"), Tone::Warn, t("dashboard.anchor.driver_waiting_detail")}
+          end
         in .incompatible?
-          {t("dashboard.anchor.driver_incompatible"), Tone::Ng, t("dashboard.anchor.driver_incompatible_detail")}
+          if registration.try(&.current?)
+            {t("dashboard.anchor.driver_waiting"), Tone::Warn, t("dashboard.anchor.driver_waiting_detail")}
+          elsif registration
+            {t("dashboard.anchor.driver_incompatible"), Tone::Ng, t("dashboard.anchor.driver_update_hint")}
+          else
+            {t("dashboard.anchor.driver_incompatible"), Tone::Ng, t("dashboard.anchor.driver_incompatible_detail")}
+          end
         in .ready?
           if state.anchored
             applied = state.mode.direction? ? t("dashboard.anchor.correction", {"value" => "%+.0f" % state.correction_deg}) : mode

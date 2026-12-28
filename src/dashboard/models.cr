@@ -41,7 +41,26 @@ module Dashboard
     Guide
     # 足の固定方向の設定。上から見た体の図の上で、矢印を回して向きを決める。
     Direction
+    # 足の向きの固定に使うドライバの導入と取り外し。
+    Driver
   end
+
+  # ドライバのページの内容。
+  #
+  # lines は状態の下に並べる 1 行ずつの情報、notes は折り返して出す注記である。
+  # 押せないボタンも出す。何ができないのかを、ボタンの字で伝えるためである。
+  record DriverPanel,
+    value : String,
+    tone : Tone,
+    detail : String,
+    lines : Array(String),
+    notes : Array(String),
+    install_label : String,
+    can_install : Bool,
+    remove_label : String,
+    can_remove : Bool,
+    # 導入や取り外しの結末。無ければ空にする。
+    notice : String = ""
 
   # 状態のページに出す、足の固定方向の帯。
   #
@@ -112,5 +131,7 @@ module Dashboard
     # 足の固定方向の帯。足の向きの固定を無効にしている間は nil にする。
     direction : DirectionBand? = nil,
     # 足の固定方向を決める画面の内容。nil の間は、その画面を出さない。
-    aim : AimPage? = nil
+    aim : AimPage? = nil,
+    # ドライバのページの内容。nil の間は、そのページも、開くボタンも出さない。
+    driver : DriverPanel? = nil
 end

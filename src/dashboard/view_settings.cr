@@ -17,6 +17,8 @@ module Dashboard
     ACTION_CLOSE_GUIDE     = "guide.close"
     ACTION_OPEN_DIRECTION  = "direction.open"
     ACTION_CLOSE_DIRECTION = "direction.close"
+    ACTION_OPEN_DRIVER     = "driver.open"
+    ACTION_CLOSE_DRIVER    = "driver.close"
     # 設定の操作は "set:<行の名前>:<向き>" の形にする。向きは -1（前、減らす）、0（切り替え、押す）、1（次、増やす）。
     ACTION_SET_PREFIX = OvrOverlaykit::Action::SET_PREFIX
     # タブを切り替える行動は "tab:<タブの名前>" の形にする。

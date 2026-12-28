@@ -10,6 +10,9 @@ require "./dashboard/guide"
 require "./dashboard/presenter"
 require "./dashboard/settings"
 require "./dashboard/usecase"
+require "./driver/resource_bundle"
+require "./driver/usecase"
+require "./driver/vrpath_registry"
 require "./error/usecase"
 require "./height/openvr_repository"
 require "./height/usecase"
@@ -160,6 +163,17 @@ module KxSleepKeeper
       # 睡眠モードを読めていない間は固定しない。寝ていないのに体の向きが固まるほうが害が大きい。
       @anchor.sleeping = -> { @oyasumivr.enabled? && @oyasumivr.state.asleep? }
       @anchor.on_event = ->(event : Anchor::Event) { on_anchor_event(event) }
+      # 足の向きの固定に使うドライバの導入と取り外し。ドライバのファイルは実行ファイルに埋めてある。
+      @driver = Driver::Usecase.new(
+        Driver::ResourceBundle.new,
+        Driver::VrpathRegistry.new(Driver::VrpathRegistry.default_config_path),
+        Runtime::Paths.driver_directory,
+        VERSION,
+      )
+      # 直近に読んだドライバの登録の様子と、読んだ時刻。画面の描き直しのたびに設定ファイルを読まないために持つ。
+      @driver_status = nil.as({Driver::Status, Time::Instant}?)
+      # ドライバの導入と取り外しの直近の結末。ドライバのページへ出す。
+      @driver_notice = ""
       input = Input::OpenVRRepository.new(@openvr)
       @long_press = Input::LongPress.new(input)
       @haptics = Input::Haptics.new(input)
@@ -216,6 +230,7 @@ module KxSleepKeeper
       # 置き換えに失敗して実行ファイルが無いままなら、ここで知らせる。
       notify_update_broken
       start_steamvr
+      refresh_driver
       # ここまで来れば常駐へ入る。置き換えて起動された場合、渡した側がこれを待っている。
       signal_ready
       main_loop
@@ -973,6 +988,10 @@ module KxSleepKeeper
         @anchor.toggle
       in .re_anchor?
         @anchor.anchor
+      in .install_driver?
+        install_driver
+      in .remove_driver?
+        remove_driver
       in .quit?
         @stopping = true
       end
@@ -1124,6 +1143,94 @@ module KxSleepKeeper
       end
     end
 
+    # ドライバの登録を読み直すまでの間隔。
+    DRIVER_STATUS_TTL = 2.seconds
+
+    # ドライバの登録の様子。短い間は、前に読んだものを返す。
+    private def driver_status : Driver::Status
+      now = Time.instant
+      if cached = @driver_status
+        return cached[0] if now - cached[1] < DRIVER_STATUS_TTL
+      end
+
+      status = @driver.status
+      @driver_status = {status, now}
+      status
+    end
+
+    # SteamVR がドライバを読み込み終えているか。読み込み終えていれば、登録を変えても反映は次の起動になる。
+    #
+    # SteamVR につながっていなくても、ドライバが応答するなら動いている。
+    private def driver_loaded? : Bool
+      @openvr.opened? || @anchor.link.ready? || @anchor.link.incompatible?
+    end
+
+    private def install_driver : Nil
+      report_driver(@driver.install(driver_loaded?))
+    end
+
+    private def remove_driver : Nil
+      report_driver(@driver.remove(driver_loaded?))
+    end
+
+    # 起動のときに、登録してあるドライバを本体の版へ合わせ、使わなくなった版のフォルダを消す。
+    #
+    # 自動更新は実行ファイルだけを入れ替える。ここで合わせないと、本体だけが新しくなって版がずれる。
+    # 付け替えたドライバが働くのは、次に SteamVR を起動したときである。
+    private def refresh_driver : Nil
+      @errors.guard("error.driver") do
+        outcome = @driver.refresh(driver_loaded?)
+        @driver.clean
+        next unless outcome
+
+        @driver_status = nil
+        @driver_notice = "#{Time.local.to_s("%H:%M")} #{driver_message(outcome, refreshed: true)}"
+        update_tray_state
+        # 付け替えに成功しただけなら、知らせない。動いているドライバがそのまま使えることが多く、利用者が行うことは無い。
+        # 通信の形式が変わって使えないときは、足の向きの固定の側が「再起動待ち」を出す。
+        next if outcome.success?
+
+        @errors.notify(Runtime::I18n.t("notify.driver.title_failed"), driver_message(outcome, refreshed: true))
+      end
+    end
+
+    # 導入と取り外しの結末を知らせる。
+    #
+    # ダッシュボードのページの 1 行と、バルーン、XSOverlay へ出す。
+    # 利用者が自分で押した操作なので、HMD を被っていても外していても結末が届くようにする。
+    private def report_driver(outcome : Driver::Outcome) : Nil
+      @driver_status = nil
+      body = driver_message(outcome)
+      title = Runtime::I18n.t(outcome.success? ? "notify.driver.title_ok" : "notify.driver.title_failed")
+      @driver_notice = "#{Time.local.to_s("%H:%M")} #{body}"
+      update_tray_state
+      @errors.notify(title, body)
+      @xsoverlay.notify(XSOverlay::Notification.new(title, body))
+    end
+
+    private def driver_message(outcome : Driver::Outcome, refreshed : Bool = false) : String
+      key =
+        case outcome
+        in .installed?
+          if refreshed
+            "notify.driver.refreshed"
+          else
+            driver_loaded? ? "notify.driver.installed_restart" : "notify.driver.installed"
+          end
+        in .removed?            then driver_loaded? ? "notify.driver.removed_restart" : "notify.driver.removed"
+        in .not_registered?     then "notify.driver.not_registered"
+        in .not_bundled?        then "notify.driver.not_bundled"
+        in .steam_vr_not_found? then "notify.driver.steamvr_not_found"
+        in .write_failed?       then "notify.driver.write_failed"
+        in .register_failed?    then "notify.driver.register_failed"
+        end
+      Runtime::I18n.t(key, {"version" => VERSION})
+    end
+
+    private def driver_state : Dashboard::DriverState
+      Dashboard::DriverState.new(driver_status, @anchor.link, @openvr.opened?, VERSION, @driver_notice)
+    end
+
     # 足の向きの固定に関わる 1 拍。
     #
     # 長押しと振動は主ループの 1 拍ごとに見る。振動は数ミリ秒おきに鳴らし続ける必要がある。
@@ -1230,6 +1337,7 @@ module KxSleepKeeper
         anchor: anchor_state,
         direction: direction_state,
         aim: aim_state,
+        driver: driver_state,
       )
     end
 
@@ -1274,11 +1382,13 @@ module KxSleepKeeper
           if save_anchor(&.with_anchor_auto_lie(enabled))
             note(Runtime::I18n.t(enabled ? "dashboard.direction.auto_turned_on" : "dashboard.direction.auto_turned_off"))
           end
-        when Dashboard::View::ACTION_OPEN_DIRECTION then @aim.open
-        when Dashboard::Presenter::ACTION_AIM_LEFT  then @aim.turn(1)
-        when Dashboard::Presenter::ACTION_AIM_RIGHT then @aim.turn(-1)
-        when Dashboard::Presenter::ACTION_AIM_FIT   then @aim.fit
-        when Dashboard::Presenter::ACTION_AIM_RESET then @aim.reset
+        when Dashboard::Presenter::ACTION_DRIVER_INSTALL then handle(Runtime::Tray::Command::InstallDriver)
+        when Dashboard::Presenter::ACTION_DRIVER_REMOVE  then handle(Runtime::Tray::Command::RemoveDriver)
+        when Dashboard::View::ACTION_OPEN_DIRECTION      then @aim.open
+        when Dashboard::Presenter::ACTION_AIM_LEFT       then @aim.turn(1)
+        when Dashboard::Presenter::ACTION_AIM_RIGHT      then @aim.turn(-1)
+        when Dashboard::Presenter::ACTION_AIM_FIT        then @aim.fit
+        when Dashboard::Presenter::ACTION_AIM_RESET      then @aim.reset
         when Dashboard::Presenter::ACTION_AIM_SAVE
           degrees = @aim.degrees
           if save_anchor(&.with_anchor_direction(degrees))
@@ -1356,6 +1466,14 @@ module KxSleepKeeper
       @tray.steamvr_registered = @steamvr.registered?
       @tray.anchored = @anchor.anchored?
       @tray.update_state = update_progress
+      driver = driver_status
+      @tray.driver_state = case driver.registration
+                           in .none?              then Runtime::Tray::DriverState::None
+                           in .current?           then Runtime::Tray::DriverState::Current
+                           in .stale?, .external? then Runtime::Tray::DriverState::Other
+                           end
+      @tray.driver_installable = driver.bundled && driver.steamvr_found
+      @tray.driver_removable = driver.steamvr_found
       @tray.release_page_available = !@update.available(@config.current.update.channel).nil?
     end
 
@@ -1451,6 +1569,21 @@ module KxSleepKeeper
       @openvr.close rescue nil
     end
   end
+end
+
+# 埋めてあるドライバを、指定のフォルダへ書き出して終える。
+#
+# ビルドの検査のための入口である。ドライバが実行ファイルへ正しく埋まり、読み出せることを、
+# SteamVR の無い CI で確かめるのに使う。常駐は始めず、設定にもログにも触らない。
+if ARGV.size == 2 && ARGV[0] == "--extract-driver"
+  files = Driver::ResourceBundle.new.files
+  exit 1 unless files
+  begin
+    Driver.write(files, ARGV[1])
+  rescue
+    exit 1
+  end
+  exit 0
 end
 
 # 漏れた例外をログへ残してから終える。

@@ -13,6 +13,11 @@
 #   pwsh scripts/build.ps1                リリースビルド
 #   pwsh scripts/build.ps1 -DebugBuild    デバッグビルド
 #   pwsh scripts/build.ps1 -Version 1.2.3 バージョンを埋めてビルドする
+#   pwsh scripts/build.ps1 -RequireDriver ドライバが無ければ失敗させる（配布物のビルド）
+#
+# 足の向きの固定に使うドライバは、本体の exe へ埋める。先に scripts/build-driver.ps1 で
+# driver-dist/ を作っておくと、このスクリプトがリソースとして取り込む。
+# driver-dist/ が無ければ、ドライバを持たない本体ができる。その本体は、ドライバの導入だけができない。
 #
 # PowerShell の共通パラメータに -Debug があるため、独自のスイッチは -DebugBuild とする。
 [CmdletBinding()]
@@ -21,7 +26,11 @@ param(
   [string]$Output = "KxSleepKeeper.exe",
   # 実行ファイルへ埋めるバージョン。
   # 空にすると src/main.cr と res/kxsleepkeeper.rc の既定値のままビルドする。
-  [string]$Version = ""
+  [string]$Version = "",
+  # scripts/build-driver.ps1 が並べたドライバのフォルダ。
+  [string]$Driver = "driver-dist/kxsleepkeeper",
+  # ドライバを埋められないときに失敗させる。配布物を作るビルドで付ける。
+  [switch]$RequireDriver
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,6 +111,45 @@ try {
       (Join-Path $PWD $resourceScript), $rc, (New-Object System.Text.UTF8Encoding $false))
 
     Write-Host "リソースへ埋めたバージョン: $Version (数値は $numeric)"
+  }
+
+  # ドライバのファイルを RCDATA として足す。
+  #
+  # ID は src/driver/resource_bundle.cr の ENTRIES と揃える。
+  # OpenVR SDK のライセンスも埋める。ドライバはそのヘッダを取り込んでビルドしており、
+  # 本体がドライバを書き出すときに、ライセンスの全文を並べて置くためである。
+  #
+  # 追跡対象の .rc へは書かない。ビルドの成果物を指す行であり、ドライバをビルドしていない手元では
+  # 指す先が無い。バージョンと同じく、コンパイルの間だけ足して元へ戻す。
+  # キーは文字列にする。順序付きの辞書は、整数で引くと「何番目」として読む。
+  $driverFiles = [ordered]@{
+    "101" = "$Driver/bin/win64/driver_kxsleepkeeper.dll"
+    "102" = "$Driver/driver.vrdrivermanifest"
+    "103" = "driver/third_party/openvr/LICENSE"
+  }
+  $missing = @($driverFiles.Values | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+  if ($missing.Count -eq 0) {
+    Write-Host "==> ドライバをリソースへ埋める"
+
+    if ($null -eq $resourceBackup) {
+      $backup = [System.IO.Path]::GetTempFileName()
+      Copy-Item $resourceScript $backup -Force
+      $resourceBackup = $backup
+    }
+
+    # .rc の文字列では、\\ と書いて区切りの \ を 1 つ表す。
+    $lines = foreach ($id in $driverFiles.Keys) {
+      $full = (Resolve-Path -LiteralPath $driverFiles[$id]).Path.Replace('\', '\\')
+      "$id RCDATA `"$full`""
+    }
+    [System.IO.File]::AppendAllText(
+      (Join-Path $PWD $resourceScript), "`r`n" + ($lines -join "`r`n") + "`r`n",
+      (New-Object System.Text.UTF8Encoding $false))
+    $lines | ForEach-Object { Write-Host "  $_" }
+  } elseif ($RequireDriver) {
+    throw "ドライバを埋められない。先に scripts/build-driver.ps1 を実行する（無いファイル: $($missing -join ', ')）"
+  } else {
+    Write-Warning "ドライバが無いため、ドライバを持たない本体をビルドする（無いファイル: $($missing -join ', ')）"
   }
 
   Write-Host "==> リソースをコンパイルする"
