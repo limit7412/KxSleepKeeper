@@ -207,7 +207,11 @@ module Dashboard
       min = scaled(range.begin)
       max = scaled(range.end)
       pitch = scaled(step)
-      value = (@numbers[key] ||= min)
+      # 持つ値は、画面に出す桁へ揃えておく。設定ファイルにそれより細かい値があると、
+      # 見えていない桁を残したまま左右のボタンで足し引きすることになる。
+      # 動かしていない行は decimal_value が元の値を返すので、ここで揃えても設定は変わらない。
+      unit = 10 ** (2 - digits)
+      value = @numbers[key] = ((@numbers[key]? || min).to_f / unit).round.to_i * unit
       shown = sprintf("%.#{digits}f", value.to_f / DECIMAL_SCALE)
       @rows << Setting.new(key, label, SettingKind::Stepper, value: shown, edit: shown)
       @press[key] = ->(direction : Int32) do

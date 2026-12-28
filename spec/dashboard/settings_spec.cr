@@ -111,6 +111,19 @@ describe Dashboard::Settings do
     config.current.input.long_press.hold_seconds.should eq 2.3
   end
 
+  it "表示より細かい値を左右のボタンで動かしたら、見えている値から動かす" do
+    stored = Config::Root.default
+    stored.input.long_press.hold_seconds = 2.34
+    form, config, _ = settings_form(stored.to_json)
+    row(form, "input.long_press.hold_seconds").value.should eq "2.3"
+    form.dirty?.should be_false
+
+    press(form, "input.long_press.hold_seconds", 1)
+    row(form, "input.long_press.hold_seconds").value.should eq "2.8"
+    press(form, Dashboard::SETTINGS_SAVE)
+    config.current.input.long_press.hold_seconds.should eq 2.8
+  end
+
   it "押した値は下書きへ入るだけで、保存を押したときに書いて反映する" do
     form, config, repository = settings_form
     applied = [] of Config::Root
