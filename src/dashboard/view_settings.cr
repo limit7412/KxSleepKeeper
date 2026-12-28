@@ -11,10 +11,12 @@ module Dashboard
   # ここは、このアプリの画面の寸法を渡し、ページの題と戻るボタンを描く。
   class View
     # 押されたときに行うことの名前。usecase.cr がこの名前を見て処理する。
-    ACTION_OPEN_SETTINGS  = "settings.open"
-    ACTION_CLOSE_SETTINGS = "settings.close"
-    ACTION_OPEN_GUIDE     = "guide.open"
-    ACTION_CLOSE_GUIDE    = "guide.close"
+    ACTION_OPEN_SETTINGS   = "settings.open"
+    ACTION_CLOSE_SETTINGS  = "settings.close"
+    ACTION_OPEN_GUIDE      = "guide.open"
+    ACTION_CLOSE_GUIDE     = "guide.close"
+    ACTION_OPEN_DIRECTION  = "direction.open"
+    ACTION_CLOSE_DIRECTION = "direction.close"
     # 設定の操作は "set:<行の名前>:<向き>" の形にする。向きは -1（前、減らす）、0（切り替え、押す）、1（次、増やす）。
     ACTION_SET_PREFIX = OvrOverlaykit::Action::SET_PREFIX
     # タブを切り替える行動は "tab:<タブの名前>" の形にする。

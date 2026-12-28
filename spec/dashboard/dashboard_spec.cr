@@ -1,4 +1,5 @@
 require "../spec_helper"
+require "../../src/dashboard/aim"
 require "../../src/dashboard/presenter"
 require "../../src/dashboard/usecase"
 require "../../src/runtime/i18n"
@@ -637,6 +638,221 @@ describe "Dashboard の使い方のページ" do
     rig.tick(80.seconds)
     rig.usecase.page.should eq(Dashboard::Page::Status)
     rig.usecase.guide_tab.should be_nil
+  end
+end
+
+# 足の固定方向の帯と、向きを決める画面を持つ内容。
+private def with_direction(
+  saved : Float64? = 30.0, auto_lie = false, mode = Anchor::Mode::Direction, anchored = false,
+  aim : Dashboard::AimState? = Dashboard::AimState.new(30.0, false, true, lying_body),
+)
+  base = state
+  Dashboard::Presenter.new(translate).snapshot(base.copy_with(
+    anchor: Dashboard::AnchorState.new(Anchor::Link::Ready, anchored, mode, 0.0, waiting: auto_lie && !anchored),
+    direction: Dashboard::DirectionState.new(saved, auto_lie, mode),
+    aim: aim,
+  ))
+end
+
+# 頭を原点に、+Z の向きへ寝ている体。
+private def lying_body(heading = 0.0)
+  dx = Math.sin(heading)
+  dz = Math.cos(heading)
+  Anchor::Body.new(
+    Anchor::Point.new(0.0, 0.5, 0.0),
+    Anchor::Point.new(dx * 0.7, 0.45, dz * 0.7),
+    Anchor::Point.new(dx * 1.6, 0.4, dz * 1.6),
+  )
+end
+
+private def band_button(index : Int32)
+  right = Dashboard::View::WIDTH - Dashboard::View::MARGIN - 18.0
+  x = right - Dashboard::View::BAND_BUTTON_W * (1.5 - index) - Dashboard::View::BAND_BUTTON_GAP * (1 - index)
+  {x, Dashboard::View::BAND_TOP + Dashboard::View::BAND_H / 2}
+end
+
+describe Dashboard::Aim do
+  it "保存してある向きから始める" do
+    aim = Dashboard::Aim.new(-> { 40.0.as(Float64?) }, -> { lying_body })
+    aim.open
+    aim.degrees.should eq 40.0
+    aim.dirty?.should be_false
+  end
+
+  it "保存してある向きが無ければ、今の体の向きから始め、保存を促す" do
+    aim = Dashboard::Aim.new(-> { nil.as(Float64?) }, -> { lying_body(Math::PI / 2) })
+    aim.open
+    aim.degrees.should eq 90.0
+    aim.dirty?.should be_true
+  end
+
+  it "体の向きも読めなければ 0 から始める" do
+    aim = Dashboard::Aim.new(-> { nil.as(Float64?) }, -> { Anchor::Body.new(nil, nil, nil) })
+    aim.open
+    aim.degrees.should eq 0.0
+    aim.can_fit?.should be_false
+    aim.fit.should be_false
+  end
+
+  it "5 度ずつ回し、180 度を越えたら反対側へ回り込む" do
+    aim = Dashboard::Aim.new(-> { 175.0.as(Float64?) }, -> { lying_body })
+    aim.open
+    aim.turn(1)
+    aim.degrees.should eq 180.0
+    aim.turn(1)
+    aim.degrees.should eq -175.0
+    aim.turn(-1)
+    aim.degrees.should eq 180.0
+    aim.dirty?.should be_true
+  end
+
+  it "今の体の向きへ合わせ、元に戻せる" do
+    aim = Dashboard::Aim.new(-> { 10.0.as(Float64?) }, -> { lying_body(-Math::PI / 4) })
+    aim.open
+    aim.fit.should be_true
+    aim.degrees.should eq -45.0
+    aim.reset
+    aim.degrees.should eq 10.0
+    aim.dirty?.should be_false
+  end
+end
+
+describe "Dashboard の足の固定方向" do
+  before_each { Runtime::I18n.locale = "ja" }
+  after_each { Runtime::I18n.locale = Runtime::I18n::DEFAULT_LOCALE }
+
+  it "足アンカーを無効にしている間は、帯を出さない" do
+    snapshot.direction.should be_nil
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, snapshot)
+    canvas.texts.should_not contain("足の固定方向")
+    hits.map(&.action).should_not contain(Dashboard::View::ACTION_OPEN_DIRECTION)
+  end
+
+  it "帯に、保存してある向きと、自動で固定の入と切を出す" do
+    band = with_direction(saved: 30.0, auto_lie: true).direction.not_nil!
+    band.value.should eq "設定済み（+30°）"
+    band.detail.should eq "横になるとこの向きで固定し、起きると解除します"
+    band.auto_label.should eq "自動で固定：入"
+    band.auto_on.should be_true
+
+    band = with_direction(saved: nil, auto_lie: false).direction.not_nil!
+    band.value.should eq "未設定"
+    band.auto_label.should eq "自動で固定：切"
+    band.degrees.should be_nil
+  end
+
+  it "完全固定の間は、決めた向きを使わないことを出す" do
+    band = with_direction(mode: Anchor::Mode::Freeze).direction.not_nil!
+    band.detail.should eq "固定の方式が「完全固定」の間は、固定方向も自動の固定も使いません"
+  end
+
+  it "自動で固定が入で、まだ固定していない間は、札に待機中と出す" do
+    card = with_direction(auto_lie: true).cards[2]
+    card.value.should eq "待機中"
+    card.detail.should eq "横になると固定"
+    with_direction(auto_lie: true, anchored: true).cards[2].value.should eq "固定中"
+  end
+
+  it "帯を出しても、記録を 2 行は描く" do
+    history = Array.new(5) { |index| entry(Height::Outcome::Observed, at: Time.local(2026, 1, 2, 3, index)) }
+    shown = Dashboard::Presenter.new(translate).snapshot(state(history: history).copy_with(
+      anchor: Dashboard::AnchorState.new(Anchor::Link::Ready, false, Anchor::Mode::Direction, 0.0),
+      direction: Dashboard::DirectionState.new(nil, false, Anchor::Mode::Direction)))
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, shown)
+    canvas.texts.count("ずれを記録").should eq 2
+  end
+
+  it "帯のボタンを押すと、自動で固定の切り替えを伝える" do
+    rig = Rig.new(with_direction)
+    rig.tick
+    rig.click(*band_button(0))
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_AUTO_LIE])
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+  end
+
+  it "固定方向を設定のボタンを押すと、向きを決める画面へ移り、開いたことを伝える" do
+    rig = Rig.new(with_direction)
+    rig.tick
+    rig.usecase.aiming?.should be_false
+    rig.click(*band_button(1))
+    rig.usecase.page.should eq(Dashboard::Page::Direction)
+    rig.usecase.aiming?.should be_true
+    rig.pressed.should eq([Dashboard::View::ACTION_OPEN_DIRECTION])
+  end
+
+  it "向きを決める画面の内容が無ければ、開くボタンを押せない" do
+    rig = Rig.new(with_direction(aim: nil))
+    rig.tick
+    rig.click(*band_button(1))
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+    rig.pressed.should be_empty
+  end
+
+  it "向きを決める画面に、向きの値と操作のボタンを出す" do
+    shown = with_direction(aim: Dashboard::AimState.new(-45.0, true, true, lying_body))
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, shown, Dashboard::Page::Direction)
+    canvas.texts.should contain("足の固定方向を設定")
+    canvas.texts.should contain("-45°")
+    canvas.texts.should contain("まだ保存していません")
+    canvas.texts.should_not contain("直近の記録")
+    hits.map(&.action).should eq([
+      Dashboard::View::ACTION_CLOSE_DIRECTION,
+      Dashboard::Presenter::ACTION_AIM_LEFT, Dashboard::Presenter::ACTION_AIM_RIGHT,
+      Dashboard::Presenter::ACTION_AIM_FIT,
+      Dashboard::Presenter::ACTION_AIM_RESET, Dashboard::Presenter::ACTION_AIM_SAVE,
+    ])
+  end
+
+  it "変えていない間は、元に戻すと保存を押せない。体の向きを読めない間は、合わせるボタンを押せない" do
+    shown = with_direction(aim: Dashboard::AimState.new(30.0, false, false, Anchor::Body.new(nil, nil, nil)))
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, shown, Dashboard::Page::Direction)
+    canvas.texts.should contain("腰と足の位置を読めていません")
+    hits.map(&.action).should eq([
+      Dashboard::View::ACTION_CLOSE_DIRECTION,
+      Dashboard::Presenter::ACTION_AIM_LEFT, Dashboard::Presenter::ACTION_AIM_RIGHT,
+    ])
+  end
+
+  it "保存を押すと、保存を伝えて状態のページへ戻る" do
+    rig = Rig.new(with_direction(aim: Dashboard::AimState.new(35.0, true, true, lying_body)))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DIRECTION)
+    rig.act(Dashboard::Presenter::ACTION_AIM_LEFT)
+    rig.act(Dashboard::Presenter::ACTION_AIM_SAVE)
+    rig.pressed.should eq([
+      Dashboard::View::ACTION_OPEN_DIRECTION, Dashboard::Presenter::ACTION_AIM_LEFT, Dashboard::Presenter::ACTION_AIM_SAVE,
+    ])
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+  end
+
+  it "戻るを押すと、何も伝えずに状態のページへ戻る" do
+    rig = Rig.new(with_direction)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_DIRECTION)
+    rig.click(*header_button)
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+    rig.usecase.aiming?.should be_false
+    rig.pressed.should eq([Dashboard::View::ACTION_OPEN_DIRECTION])
+  end
+
+  it "向きの矢印は、0 度で下、90 度で右を指す" do
+    Dashboard::View.aim_vector(0.0).should eq({0.0, 1.0})
+    x, y = Dashboard::View.aim_vector(90.0)
+    x.should be_close(1.0, 1e-9)
+    y.should be_close(0.0, 1e-9)
+  end
+
+  it "英語でも、帯と画面の文言を引ける" do
+    Runtime::I18n.locale = "en"
+    shown = with_direction(auto_lie: true)
+    shown.direction.not_nil!.auto_label.should eq "Auto anchor: On"
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, shown, Dashboard::Page::Direction)
+    canvas.texts.none?(&.starts_with?("dashboard.")).should be_true
   end
 end
 

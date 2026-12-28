@@ -39,7 +39,36 @@ module Dashboard
     Settings
     # 使い方。操作の方法を、いまの設定に合わせて案内する。
     Guide
+    # 足の固定方向の設定。上から見た体の図の上で、矢印を回して向きを決める。
+    Direction
   end
+
+  # 状態のページに出す、足の固定方向の帯。
+  #
+  # degrees は保存してある向き（度）で、決めていなければ nil にする。帯の左の小さな図に使う。
+  record DirectionBand,
+    title : String,
+    value : String,
+    tone : Tone,
+    detail : String,
+    auto_label : String,
+    auto_on : Bool,
+    set_label : String,
+    degrees : Float64?
+
+  # 足の固定方向を決める画面の内容。
+  #
+  # degrees は決めようとしている向き（度）である。0 はスタンディング空間の +Z、正は +X の側を指す。
+  # hips と feet は、頭から見た腰と足の水平の位置（メートル、x と z）で、読めなければ nil にする。
+  record AimPage,
+    degrees : Float64,
+    value : String,
+    detail : String,
+    tone : Tone,
+    dirty : Bool,
+    can_fit : Bool,
+    hips : {Float64, Float64}? = nil,
+    feet : {Float64, Float64}? = nil
 
   # 使い方のページの図の種類。
   enum GuideFigure
@@ -79,5 +108,9 @@ module Dashboard
     settings : Array(SettingsTab) = [] of SettingsTab,
     settings_bar : SettingsBar = SettingsBar.new,
     # 使い方のページに並べるタブ。空なら使い方のボタンを出さない。
-    guide : Array(GuideTab) = [] of GuideTab
+    guide : Array(GuideTab) = [] of GuideTab,
+    # 足の固定方向の帯。足の向きの固定を無効にしている間は nil にする。
+    direction : DirectionBand? = nil,
+    # 足の固定方向を決める画面の内容。nil の間は、その画面を出さない。
+    aim : AimPage? = nil
 end

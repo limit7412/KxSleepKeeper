@@ -41,6 +41,7 @@ module Dashboard
       lines << t("guide.anchor.haptics") if press.haptics
       lines << t("guide.anchor.marker", {"seconds" => number(root.anchor.marker_seconds)}) if marker
       lines << t("guide.anchor.follow_sleep") if root.anchor.follow_sleep && root.sleep.oyasumivr.enabled
+      lines << t("guide.anchor.auto_lie", {"seconds" => number(root.anchor.lie_seconds)}) if root.anchor.auto_lie && root.anchor.mode != "freeze"
       # 体を横にしている間だけ補正するのは、向きだけを固定する方式である。
       # 完全固定は体勢を見ずに姿勢を止めるので、起き上がっても固定が続く。
       lines << t(root.anchor.mode == "freeze" ? "guide.anchor.freeze" : "guide.anchor.lying")

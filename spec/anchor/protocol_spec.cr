@@ -41,9 +41,9 @@ end
 describe Anchor::Protocol do
   it "要求と応答の大きさが、ドライバの側の構造体と同じである" do
     # driver/include/kxsk/protocol.hpp の static_assert と同じ値。
-    Anchor::Protocol::REQUEST_SIZE.should eq 152
+    Anchor::Protocol::REQUEST_SIZE.should eq 160
     Anchor::Protocol::RESPONSE_SIZE.should eq 272
-    Anchor::Protocol.status_request.size.should eq 152
+    Anchor::Protocol.status_request.size.should eq 160
     full_response.size.should eq 272
   end
 
@@ -53,7 +53,7 @@ describe Anchor::Protocol do
     format = IO::ByteFormat::LittleEndian
 
     io.read_bytes(UInt32, format).should eq 0x4B53584B_u32
-    io.read_bytes(UInt32, format).should eq 1_u32
+    io.read_bytes(UInt32, format).should eq 2_u32
     io.read_bytes(UInt32, format).should eq Anchor::Protocol::COMMAND_ANCHOR
     io.read_bytes(UInt32, format).should eq 2_u32
     io.read_bytes(Int32, format).should eq 0
@@ -73,7 +73,7 @@ describe Anchor::Protocol do
   it "上限を超えた対象は送らない" do
     targets = Array.new(20) { |i| Anchor::Target.new(i + 1, Anchor::Role::Foot) }
     request = Anchor::Protocol.anchor_request(Anchor::Mode::Direction, 0, targets)
-    request.size.should eq 152
+    request.size.should eq 160
     IO::ByteFormat::LittleEndian.decode(UInt32, request[20, 4]).should eq 16_u32
   end
 
@@ -99,12 +99,27 @@ describe Anchor::Protocol do
   end
 
   it "版の違う応答は、長さが違っても版の不一致として読む" do
-    bytes = response(version: 2_u32, result: Anchor::Protocol::RESULT_UNSUPPORTED_VERSION) { |io, format| io.write_bytes(0_u32, format) }
+    bytes = response(version: 3_u32, result: Anchor::Protocol::RESULT_UNSUPPORTED_VERSION) { |io, format| io.write_bytes(0_u32, format) }
     status = Anchor::Protocol.parse(bytes).not_nil!
     status.result.should eq Anchor::Protocol::RESULT_UNSUPPORTED_VERSION
 
     # 新しいドライバが、こちらの版を受け付けた場合でも、並びが違うので使わない。
-    accepted = response(version: 2_u32) { |io, format| io.write_bytes(0_u32, format) }
+    accepted = response(version: 3_u32) { |io, format| io.write_bytes(0_u32, format) }
     Anchor::Protocol.parse(accepted).not_nil!.result.should eq Anchor::Protocol::RESULT_UNSUPPORTED_VERSION
+
+    # 版 1 のドライバは、長さの違う要求を「壊れた要求」と答える。それも版の不一致として読む。
+    old = response(version: 1_u32, result: Anchor::Protocol::RESULT_BAD_REQUEST) { |io, format| io.write_bytes(0_u32, format) }
+    Anchor::Protocol.parse(old).not_nil!.result.should eq Anchor::Protocol::RESULT_UNSUPPORTED_VERSION
+  end
+
+  it "固定の要求の末尾へ、基準にする向きを詰める" do
+    targets = [Anchor::Target.new(5, Anchor::Role::Hips)]
+    format = IO::ByteFormat::LittleEndian
+    absent = Anchor::Protocol.anchor_request(Anchor::Mode::Direction, 0, targets)
+    format.decode(UInt32, absent[152, 4]).should eq 0_u32
+
+    given = Anchor::Protocol.anchor_request(Anchor::Mode::Direction, 0, targets, 0.75)
+    format.decode(UInt32, given[152, 4]).should eq Anchor::Protocol::FLAG_HAS_REFERENCE
+    format.decode(Float32, given[156, 4]).should eq 0.75_f32
   end
 end

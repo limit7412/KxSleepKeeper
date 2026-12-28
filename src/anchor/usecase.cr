@@ -1,7 +1,9 @@
 require "log"
 require "./models"
+require "./posture"
 require "./protocol"
 require "./repository"
+require "./space"
 
 module Anchor
   # 固定と解除の判断を持ち、ドライバへ指示を出す。
@@ -19,6 +21,13 @@ module Anchor
     # 睡眠モードに入ったのに固定できなかったとき、試し直す間隔。
     # 睡眠モードへ入った時点では、トラッカーがまだ出ていないことがある。
     SLEEP_RETRY_INTERVAL = 5.seconds
+
+    # 横になっているかを見る間隔。
+    POSTURE_INTERVAL = 200.milliseconds
+
+    # 姿勢を見る機器（腰と足）を選び直す間隔。
+    # 選ぶには全機器の名前を SteamVR へ尋ねるので、姿勢を見るたびには行わない。
+    WATCH_REFRESH = 5.seconds
 
     # HMD の番号。OpenVR では常に 0 である。
     HEAD_INDEX = 0
@@ -53,6 +62,37 @@ module Anchor
       @sleep_failure_reported = false
       # 直近に記録した、姿勢がドライバを通っていない機器。変わったときだけ書くために持つ。
       @reported_stale = [] of Int32
+      @posture = Posture.new
+      @next_posture = nil.as(Time::Instant?)
+      # 姿勢を見る機器。固定していない間も体の位置を読むために、固定の対象とは別に持つ。
+      @watch = [] of Target
+      @next_watch = nil.as(Time::Instant?)
+      # 横になったことによる固定を、まだ果たせていないか。
+      @lie_pending = false
+      @next_lie_retry = nil.as(Time::Instant?)
+      @lie_failure_reported = false
+      # 起き上がったことによる解除を、まだ果たせていないか。
+      @rise_pending = false
+      @next_rise_retry = nil.as(Time::Instant?)
+    end
+
+    # 待つ長さを過ぎて確定した姿勢。自動の固定を切っている間は Unknown である。
+    def pose : Pose
+      @posture.pose
+    end
+
+    # スタンディング空間での、いまの体の位置。SteamVR につながっていなければ、どの部位も nil にする。
+    def body(now : Time::Instant = Time.instant) : Body
+      return Body.new(nil, nil, nil) unless @directory.available?
+
+      refresh_watch(now)
+      @directory.body(@watch.select(&.role.hips?).map(&.index), @watch.select(&.role.foot?).map(&.index))
+    end
+
+    # 姿勢を見ている機器。足元の矢印を置くのにも使う。
+    def watch(now : Time::Instant = Time.instant) : Array(Target)
+      refresh_watch(now) if @directory.available?
+      @watch
     end
 
     def anchored? : Bool
@@ -66,11 +106,8 @@ module Anchor
 
     # 今の向きを基準にして固定する。固定している間に呼ぶと、基準を取り直す。
     def anchor(reason : Reason = Reason::Manual) : Outcome
-      # 利用者が自分で操作したら、睡眠モードによる固定の試し直しはやめる。
-      if reason.manual?
-        @sleep_pending = false
-        @wake_pending = false
-      end
+      # 利用者が自分で操作したら、自動の固定と解除の試し直しはやめる。
+      forget_pending if reason.manual?
       outcome, targets = try_anchor
       @targets = targets if outcome.anchored?
       report(outcome, reason, targets)
@@ -79,8 +116,9 @@ module Anchor
 
     def release(reason : Reason = Reason::Manual) : Outcome
       if reason.manual?
-        @sleep_pending = false
-        @wake_pending = false
+        forget_pending
+        # 横になってから固定するまでの間に手で解除したときも、起き上がるまで自動で固定し直さない。
+        @posture.settle
       end
       outcome = try_release
       report(outcome, reason, @targets)
@@ -90,6 +128,7 @@ module Anchor
     # 主ループから繰り返し呼ぶ。
     def step(now : Time::Instant = Time.instant) : Nil
       follow_sleep(now)
+      follow_posture(now)
 
       next_poll = @next_poll
       return if next_poll && now < next_poll
@@ -132,7 +171,15 @@ module Anchor
       end
     end
 
-    private def try_anchor : {Outcome, Array(Target)}
+    private def forget_pending : Nil
+      @sleep_pending = false
+      @wake_pending = false
+      @lie_pending = false
+      @rise_pending = false
+    end
+
+    # direction は基準にする向き（スタンディング空間、ラジアン）である。渡さなければ、今の姿勢を基準にする。
+    private def try_anchor(direction : Float64? = nil) : {Outcome, Array(Target)}
       none = [] of Target
       return {Outcome::Disabled, none} unless @settings.enabled
       return {Outcome::NotConnected, none} unless @directory.available?
@@ -144,7 +191,7 @@ module Anchor
         return {Outcome::NoTrackers, none}
       end
 
-      status = call(Protocol.anchor_request(@settings.mode, HEAD_INDEX, targets))
+      status = call(Protocol.anchor_request(@settings.mode, HEAD_INDEX, targets, reference_for(direction)))
       return {link_failure, none} unless status
 
       outcome =
@@ -157,6 +204,22 @@ module Anchor
       # 姿勢が通っていない理由が、関数を掴めていないことにある場合は、そちらを伝える。
       outcome = Outcome::HookMissing if !outcome.anchored? && status.hooks == 0
       {outcome, targets}
+    end
+
+    # 固定方向を、ドライバへ渡す向き（生のトラッキング空間）へ直す。
+    #
+    # 向きだけを固定する方式でだけ渡す。姿勢をそのまま保つ方式は、今の姿勢を保つものである。
+    # 空間のあいだの向きの違いを読めなければ、今の姿勢を基準にする。
+    # 固定しないより、今の向きで固定するほうが、利用者の望みに近い。
+    private def reference_for(direction : Float64?) : Float64?
+      return nil unless direction && @settings.mode.direction?
+
+      offset = @directory.raw_yaw_offset
+      unless offset
+        Log.warn { "空間の向きの違いを読めないため、固定方向を使わず、今の姿勢を基準にする" }
+        return nil
+      end
+      Space.wrap(direction + offset)
     end
 
     private def try_release : Outcome
@@ -299,7 +362,7 @@ module Anchor
         return
       end
 
-      outcome, targets = try_anchor
+      outcome, targets = try_anchor(@settings.direction)
       if outcome.anchored?
         @sleep_pending = false
         @targets = targets
@@ -322,29 +385,104 @@ module Anchor
       next_retry = @next_wake_retry
       return if next_retry && now < next_retry
 
-      # SteamVR が動いていなければ、ドライバも固定も無い。
-      unless @directory.available?
+      if release_settled?(Reason::Sleep)
         @wake_pending = false
-        return
-      end
-
-      # 固定しているかを、ドライバに尋ねて確かめる。
-      unless call(Protocol.status_request)
-        @next_wake_retry = now + SLEEP_RETRY_INTERVAL
-        return
-      end
-      unless @anchored
-        @wake_pending = false
-        return
-      end
-
-      outcome = try_release
-      if outcome.released?
-        @wake_pending = false
-        report(outcome, Reason::Sleep, @targets)
       else
         @next_wake_retry = now + SLEEP_RETRY_INTERVAL
       end
+    end
+
+    # 自動の解除を 1 回試す。解けたか、解くものが無いと確かめられたら真を返す。
+    private def release_settled?(reason : Reason) : Bool
+      # SteamVR が動いていなければ、ドライバも固定も無い。
+      return true unless @directory.available?
+      # 固定しているかを、ドライバに尋ねて確かめる。
+      return false unless call(Protocol.status_request)
+      return true unless @anchored
+
+      outcome = try_release
+      return false unless outcome.released?
+      report(outcome, reason, @targets)
+      true
+    end
+
+    # 横になったら固定し、起き上がったら解除する。
+    #
+    # 動くのは姿勢が替わった時だけである。横になっている間に利用者が手で解除したら、
+    # 次に起き上がって横になるまで、固定し直さない。
+    private def follow_posture(now : Time::Instant) : Nil
+      # 姿勢をそのまま保つ方式では行わない。固定している間は、読める腰の位置もドライバが止めた位置になり、
+      # 起き上がったことを読み取れない。解除できない固定を自動で掛けるわけにはいかない。
+      unless @settings.enabled && @settings.auto_lie && @settings.mode.direction?
+        @posture.reset
+        @lie_pending = false
+        @rise_pending = false
+        return
+      end
+
+      next_posture = @next_posture
+      return if next_posture && now < next_posture
+      @next_posture = now + POSTURE_INTERVAL
+
+      was = @posture.pose
+      if changed = @posture.step(body(now), @settings.lie_after, now)
+        if changed.lying?
+          @lie_pending = true
+          @rise_pending = false
+          @lie_failure_reported = false
+          @next_lie_retry = nil
+        else
+          @lie_pending = false
+          # 見始めた時点で起きていただけなら、解くものは無い。
+          @rise_pending = was.lying?
+          @next_rise_retry = nil
+        end
+      end
+
+      finish_rise(now)
+      finish_lie(now)
+    end
+
+    private def finish_lie(now : Time::Instant) : Nil
+      return unless @lie_pending
+      next_retry = @next_lie_retry
+      return if next_retry && now < next_retry
+
+      if @anchored
+        # 先に固定されていた。手で決めた基準か、睡眠モードによる固定なので、取り直さない。
+        @lie_pending = false
+        return
+      end
+
+      outcome, targets = try_anchor(@settings.direction)
+      if outcome.anchored?
+        @lie_pending = false
+        @targets = targets
+        report(outcome, Reason::Posture, targets)
+      else
+        @next_lie_retry = now + SLEEP_RETRY_INTERVAL
+        report(outcome, Reason::Posture, targets) unless @lie_failure_reported
+        @lie_failure_reported = true
+      end
+    end
+
+    private def finish_rise(now : Time::Instant) : Nil
+      return unless @rise_pending
+      next_retry = @next_rise_retry
+      return if next_retry && now < next_retry
+
+      if release_settled?(Reason::Posture)
+        @rise_pending = false
+      else
+        @next_rise_retry = now + SLEEP_RETRY_INTERVAL
+      end
+    end
+
+    private def refresh_watch(now : Time::Instant) : Nil
+      next_watch = @next_watch
+      return if next_watch && now < next_watch
+      @next_watch = now + WATCH_REFRESH
+      @watch = Usecase.select_targets(@directory.devices, @settings.tracking_system)
     end
 
     private def report(outcome : Outcome, reason : Reason, targets : Array(Target)) : Nil

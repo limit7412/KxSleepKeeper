@@ -146,6 +146,68 @@ void test_direction_restores_body_swing() {
   CHECK(!core.correction(kHead, 0.1).active);
 }
 
+// 向きを渡して固定すると、固定した時点の姿勢に関わらず、体がその向きへまっすぐに揃う。
+void test_reference_aligns_body() {
+  AnchorCore core;
+  // 体が 0.4 rad、脚がさらに 0.3 rad 振れた状態で固定する。
+  const Body swung = lying(0.4, 0.3);
+  observe(core, swung, 0.0);
+  core.heartbeat(0.0);
+  const double reference = 0.0;
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0, &reference) == AnchorError::None);
+
+  const Body expected = lying(0.0);
+  const Vec3 hips = corrected(core, kHips, swung.hips, 0.0);
+  const Vec3 left = corrected(core, kLeftFoot, swung.left, 0.0);
+  const Vec3 knee = corrected(core, kKnee, swung.knee, 0.0);
+  CHECK(close_to(hips.x, expected.hips.x) && close_to(hips.z, expected.hips.z));
+  CHECK(close_to(left.x, expected.left.x) && close_to(left.z, expected.left.z));
+  CHECK(close_to(knee.x, expected.knee.x) && close_to(knee.z, expected.knee.z));
+  CHECK(close_to(core.stage1().reference, 0.0));
+  CHECK(close_to(core.stage1().correction, -0.4));
+  CHECK(close_to(core.stage2().correction, -0.3));
+
+  // 別の向きを渡して固定し直すと、基準が替わる。
+  const double turned = 1.0;
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0, &turned) == AnchorError::None);
+  const Body rotated = lying(1.0);
+  const Vec3 moved = corrected(core, kLeftFoot, swung.left, 0.0);
+  CHECK(close_to(moved.x, rotated.left.x) && close_to(moved.z, rotated.left.z));
+
+  // 数でない向きは受け付けず、前の固定を残す。
+  const double broken = std::nan("");
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0, &broken) == AnchorError::BadRequest);
+  CHECK(close_to(core.stage1().reference, 1.0));
+}
+
+// 足の位置が届く前に向きを渡して固定しても、足が届いた時点から足を揃える。
+void test_reference_waits_for_feet() {
+  AnchorCore core;
+  const Body swung = lying(0.0, 0.3);
+  core.observe(kHead, swung.head, true, 0.0);
+  core.observe(kHips, swung.hips, true, 0.0);
+  core.heartbeat(0.0);
+  const double reference = 0.0;
+  CHECK(core.anchor(Mode::Direction, kHead, kTargets, kTargetCount, 0.0, &reference) == AnchorError::None);
+  CHECK(!core.correction(kLeftFoot, 0.0).second);
+
+  observe(core, swung, 0.1);
+  const Body expected = lying(0.0);
+  const Vec3 left = corrected(core, kLeftFoot, swung.left, 0.1);
+  CHECK(close_to(left.x, expected.left.x) && close_to(left.z, expected.left.z));
+}
+
+// Freeze は今の姿勢を保つ方式なので、向きを渡しても見ない。
+void test_reference_is_ignored_by_freeze() {
+  AnchorCore core;
+  observe(core, lying(0.4), 0.0);
+  core.heartbeat(0.0);
+  const double reference = 0.0;
+  CHECK(core.anchor(Mode::Freeze, kHead, kTargets, kTargetCount, 0.0, &reference) == AnchorError::None);
+  const Correction c = core.correction(kHips, 0.0);
+  CHECK(c.active && c.freeze);
+}
+
 void test_direction_restores_leg_swing() {
   AnchorCore core;
   observe(core, lying(0.0), 0.0);
@@ -407,6 +469,16 @@ void test_protocol() {
   handle_request(core, &request, sizeof(request), 0, 0.0, &response);
   CHECK(response.result == kResultUnsupportedVersion);
 
+  // 版が違えば長さも違う。長さが合わなくても、版の違いとして答える。
+  request = status_request();
+  request.version = kProtocolVersion - 1;
+  handle_request(core, &request, sizeof(request) - 8, 0, 0.0, &response);
+  CHECK(response.result == kResultUnsupportedVersion);
+  // 版が同じで長さが合わなければ、壊れた要求である。
+  request = status_request();
+  handle_request(core, &request, sizeof(request) - 8, 0, 0.0, &response);
+  CHECK(response.result == kResultBadRequest);
+
   request = status_request();
   handle_request(core, &request, sizeof(request), kHookHost006, 0.0, &response);
   CHECK(response.result == kResultOk);
@@ -437,6 +509,15 @@ void test_protocol() {
   CHECK(response.result == kResultBadRequest);
   CHECK(response.state == static_cast<std::uint32_t>(State::Anchored));
 
+  // 向きを持つ要求は、その向きを基準にする。
+  request.count = kTargetCount;
+  request.flags = kRequestHasReference;
+  request.reference = 0.75f;
+  handle_request(core, &request, sizeof(request), 0, 1.35, &response);
+  CHECK(response.result == kResultOk);
+  CHECK(close_to(response.stage1.reference, 0.75, 1e-6));
+  CHECK(close_to(response.stage2.reference, 0.75, 1e-6));
+
   request = status_request();
   request.command = static_cast<std::uint32_t>(Command::Release);
   handle_request(core, &request, sizeof(request), 0, 1.4, &response);
@@ -456,6 +537,9 @@ int main() {
   test_failed_anchor_keeps_previous();
   test_direction_restores_body_swing();
   test_direction_restores_leg_swing();
+  test_reference_aligns_body();
+  test_reference_waits_for_feet();
+  test_reference_is_ignored_by_freeze();
   test_direction_follows_translation();
   test_standing_is_not_corrected();
   test_stale_head_stops_correction();

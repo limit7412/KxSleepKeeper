@@ -33,6 +33,9 @@ module SteamVR
     EVENT_QUIT = 700
     # ETrackingUniverseOrigin_TrackingUniverseStanding
     TRACKING_UNIVERSE_STANDING = 1
+    # ETrackingUniverseOrigin_TrackingUniverseRawAndUncalibrated
+    # 基準位置を掛ける前の空間。ドライバが姿勢を受け取る空間と同じである。
+    TRACKING_UNIVERSE_RAW = 2
     # k_unTrackedDeviceIndex_Hmd
     TRACKED_DEVICE_INDEX_HMD = 0_u32
     # k_unTrackedDeviceIndexInvalid

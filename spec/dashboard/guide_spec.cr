@@ -163,4 +163,15 @@ describe Dashboard::Guide do
       end
     end
   end
+
+  it "横になったら自動で固定する設定なら、その秒数を案内する" do
+    root = Config::Root.new
+    anchor(root).lines.none?(&.includes?("秒たつと自動で固定")).should be_true
+    root.anchor.auto_lie = true
+    root.anchor.lie_seconds = 10.0
+    anchor(root).lines.should contain("横になって 10 秒たつと自動で固定し、体を起こすと解除します")
+    # 完全固定では自動の固定が働かないので、案内しない。
+    root.anchor.mode = "freeze"
+    anchor(root).lines.none?(&.includes?("秒たつと自動で固定")).should be_true
+  end
 end

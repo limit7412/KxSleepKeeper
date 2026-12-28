@@ -30,6 +30,17 @@ module Anchor
   # 固定の対象にする機器と、その役割。
   record Target, index : Int32, role : Role
 
+  # スタンディング空間での位置。単位はメートル、y が上である。
+  record Point, x : Float64, y : Float64, z : Float64 do
+    def finite? : Bool
+      x.finite? && y.finite? && z.finite?
+    end
+  end
+
+  # 姿勢の判定と、固定方向を合わせるために読む、体の位置。
+  # 追跡できている機器が 1 つも無い部位は nil にする。
+  record Body, head : Point?, hips : Point?, feet : Point?
+
   # ドライバが返す固定の状態。
   enum DriverState
     Idle      = 0
@@ -77,7 +88,14 @@ module Anchor
     # 睡眠モードに入ったら自動で固定し、抜けたら解除するか。
     follow_sleep : Bool = true,
     # 対象にする機器のトラッキングシステムの名前。
-    tracking_system : String = "standable"
+    tracking_system : String = "standable",
+    # 横になったら自動で固定し、起き上がったら解除するか。
+    auto_lie : Bool = false,
+    # 自動で固定するときに基準にする向き。スタンディング空間で、頭から足を見た水平の向き（ラジアン）である。
+    # nil なら、固定する時点の姿勢を基準にする。
+    direction : Float64? = nil,
+    # 横になってから固定するまでに待つ長さ。
+    lie_after : Time::Span = 10.seconds
 
   # 操作の結末。
   enum Outcome
@@ -113,6 +131,8 @@ module Anchor
     Manual
     # 睡眠モードの切り替わり。
     Sleep
+    # 横になった、または起き上がった。
+    Posture
     # ドライバの側で固定が外れていた。
     Driver
     # 常駐アプリの終了。

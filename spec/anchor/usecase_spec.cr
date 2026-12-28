@@ -14,6 +14,8 @@ private class FakeDriver < Anchor::DriverLink
   getter commands = [] of UInt32
   getter targets = [] of {Int32, UInt32}
   getter mode = 0_u32
+  # 固定の要求が持っていた、基準にする向き。持っていなければ nil。
+  getter reference : Float32? = nil
 
   def call(request : Bytes) : Bytes?
     return nil unless present?
@@ -37,6 +39,10 @@ private class FakeDriver < Anchor::DriverLink
         @state = Anchor::DriverState::Anchored
         @mode = mode
         @targets = Array.new(count.to_i) { {input.read_bytes(Int32, format), input.read_bytes(UInt32, format)} }
+        input.pos = 24 + Anchor::Protocol::MAX_TARGETS * 8
+        flags = input.read_bytes(UInt32, format)
+        value = input.read_bytes(Float32, format)
+        @reference = flags & Anchor::Protocol::FLAG_HAS_REFERENCE != 0 ? value : nil
       end
     elsif command == Anchor::Protocol::COMMAND_RELEASE
       @state = Anchor::DriverState::Releasing if @state.anchored?
@@ -70,6 +76,19 @@ end
 private class FakeDirectory < Anchor::DeviceDirectory
   property? available : Bool = true
   property devices : Array(Anchor::Device)
+  # 体の位置。既定は、頭の真下に腰がある、立った形である。
+  property current : Anchor::Body = STANDING
+  property raw_yaw_offset : Float64? = 0.0
+
+  STANDING = Anchor::Body.new(
+    Anchor::Point.new(0.0, 1.6, 0.0), Anchor::Point.new(0.0, 1.0, 0.05), Anchor::Point.new(0.0, 0.1, 0.05))
+  # 頭から +Z の向きへ寝た形。
+  LYING = Anchor::Body.new(
+    Anchor::Point.new(0.0, 0.5, 0.0), Anchor::Point.new(0.0, 0.45, 0.7), Anchor::Point.new(0.0, 0.45, 1.6))
+
+  def body(hips : Array(Int32), feet : Array(Int32)) : Anchor::Body
+    Anchor::Body.new(current.head, hips.empty? ? nil : current.hips, feet.empty? ? nil : current.feet)
+  end
 
   def initialize
     @devices = [
@@ -150,7 +169,7 @@ describe Anchor::Usecase do
 
   it "ドライバの版が合わなければ、固定しない" do
     usecase, driver, _, _ = build
-    driver.version = 2_u32
+    driver.version = Anchor::Protocol::VERSION + 1
 
     usecase.anchor.should eq Anchor::Outcome::DriverIncompatible
     usecase.link.should eq Anchor::Link::Incompatible
@@ -365,5 +384,222 @@ describe Anchor::Usecase do
 
     driver.commands.last.should eq Anchor::Protocol::COMMAND_RELEASE
     events.last.reason.should eq Anchor::Reason::Shutdown
+  end
+
+  describe "横になったら自動で固定する" do
+    auto = Anchor::Settings.new(auto_lie: true, direction: 0.5, lie_after: 10.seconds)
+
+    it "横になって待つ長さが過ぎたら、固定方向を基準にして固定する" do
+      usecase, driver, directory, events = build
+      usecase.settings = auto
+      start = Time.instant
+      usecase.step(start)
+      directory.current = FakeDirectory::LYING
+      usecase.step(start + 1.second)
+      usecase.step(start + 10.seconds)
+      usecase.anchored?.should be_false
+
+      usecase.step(start + 11.seconds + 100.milliseconds)
+      usecase.anchored?.should be_true
+      usecase.pose.should eq Anchor::Pose::Lying
+      events.map { |event| {event.outcome, event.reason} }.should eq [{Anchor::Outcome::Anchored, Anchor::Reason::Posture}]
+      driver.reference.not_nil!.should be_close(0.5_f32, 1e-6)
+    end
+
+    it "横になってから固定するまでの間に手で解除したら、起き上がって横になり直すまで固定しない" do
+      usecase, _, directory, events = build
+      usecase.settings = auto
+      start = Time.instant
+      usecase.anchor
+      usecase.step(start)
+      directory.current = FakeDirectory::LYING
+      usecase.step(start + 1.second)
+      usecase.release
+      usecase.step(start + 3.seconds)
+      usecase.step(start + 12.seconds)
+      usecase.step(start + 30.seconds)
+      usecase.anchored?.should be_false
+
+      directory.current = FakeDirectory::STANDING
+      usecase.step(start + 31.seconds)
+      usecase.step(start + 35.seconds)
+      directory.current = FakeDirectory::LYING
+      usecase.step(start + 36.seconds)
+      usecase.step(start + 47.seconds)
+      usecase.anchored?.should be_true
+      events.last.reason.should eq Anchor::Reason::Posture
+    end
+
+    it "固定方向へ、空間の向きの違いを足してドライバへ渡す" do
+      usecase, driver, directory, _ = build
+      usecase.settings = auto
+      directory.raw_yaw_offset = 3.0
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+
+      # 0.5 + 3.0 は π を越えるので、-π から π へ畳む。
+      driver.reference.not_nil!.should be_close((3.5 - 2.0 * Math::PI).to_f32, 1e-5)
+    end
+
+    it "空間の向きの違いを読めなければ、今の姿勢を基準にして固定する" do
+      usecase, driver, directory, _ = build
+      usecase.settings = auto
+      directory.raw_yaw_offset = nil
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+
+      usecase.anchored?.should be_true
+      driver.reference.should be_nil
+    end
+
+    it "固定方向を決めていなければ、今の姿勢を基準にして固定する" do
+      usecase, driver, directory, _ = build
+      usecase.settings = Anchor::Settings.new(auto_lie: true)
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+
+      usecase.anchored?.should be_true
+      driver.reference.should be_nil
+    end
+
+    it "姿勢をそのまま保つ方式では、横になっても自動で固定しない" do
+      usecase, driver, directory, _ = build
+      usecase.settings = Anchor::Settings.new(mode: Anchor::Mode::Freeze, auto_lie: true, direction: 0.5)
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+      usecase.step(start + 30.seconds)
+
+      usecase.anchored?.should be_false
+      driver.commands.should_not contain(Anchor::Protocol::COMMAND_ANCHOR)
+    end
+
+    it "起き上がって待つ長さが過ぎたら、解除する" do
+      usecase, driver, directory, events = build
+      usecase.settings = auto
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+      usecase.anchored?.should be_true
+
+      directory.current = FakeDirectory::STANDING
+      usecase.step(start + 12.seconds)
+      usecase.step(start + 13.seconds)
+      usecase.anchored?.should be_true
+      usecase.step(start + 16.seconds)
+      usecase.anchored?.should be_false
+      events.last.outcome.should eq Anchor::Outcome::Released
+      events.last.reason.should eq Anchor::Reason::Posture
+      driver.commands.should contain Anchor::Protocol::COMMAND_RELEASE
+    end
+
+    it "見始めた時点で起きていただけなら、手で固定したものを解除しない" do
+      usecase, _, _, _ = build
+      usecase.anchor
+      usecase.settings = auto
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 5.seconds)
+
+      usecase.pose.should eq Anchor::Pose::Upright
+      usecase.anchored?.should be_true
+    end
+
+    it "横になっている間に手で解除したら、起き上がるまで固定し直さない" do
+      usecase, _, directory, _ = build
+      usecase.settings = auto
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+      usecase.release
+
+      usecase.step(start + 30.seconds)
+      usecase.step(start + 60.seconds)
+      usecase.anchored?.should be_false
+    end
+
+    it "先に手で固定していたら、基準を取り直さない" do
+      usecase, driver, directory, events = build
+      usecase.settings = auto
+      directory.current = FakeDirectory::LYING
+      usecase.anchor
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+
+      driver.reference.should be_nil
+      events.size.should eq 1
+    end
+
+    it "固定に失敗したら試し直し、失敗は 1 回だけ知らせる" do
+      usecase, driver, directory, events = build
+      usecase.settings = auto
+      directory.current = FakeDirectory::LYING
+      driver.anchor_result = Anchor::Protocol::RESULT_NO_HIPS
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+      usecase.step(start + 17.seconds)
+      events.map(&.outcome).should eq [Anchor::Outcome::NoHips]
+
+      driver.anchor_result = Anchor::Protocol::RESULT_OK
+      usecase.step(start + 23.seconds)
+      usecase.anchored?.should be_true
+      events.map(&.outcome).should eq [Anchor::Outcome::NoHips, Anchor::Outcome::Anchored]
+    end
+
+    it "腰の位置が読めない間は、姿勢を決めず、固定も解除もしない" do
+      usecase, _, directory, _ = build
+      usecase.settings = auto
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 11.seconds)
+      usecase.anchored?.should be_true
+
+      directory.current = Anchor::Body.new(FakeDirectory::STANDING.head, nil, nil)
+      usecase.step(start + 12.seconds)
+      usecase.step(start + 30.seconds)
+      usecase.anchored?.should be_true
+    end
+
+    it "切っている間は、横になっても固定しない" do
+      usecase, _, directory, _ = build
+      directory.current = FakeDirectory::LYING
+      start = Time.instant
+      usecase.step(start)
+      usecase.step(start + 30.seconds)
+
+      usecase.anchored?.should be_false
+      usecase.pose.should eq Anchor::Pose::Unknown
+    end
+  end
+
+  it "睡眠モードによる固定でも、固定方向を基準にする" do
+    usecase, driver, _, _ = build
+    usecase.settings = Anchor::Settings.new(direction: -1.0)
+    asleep = true
+    usecase.sleeping = -> { asleep }
+    usecase.step
+
+    usecase.anchored?.should be_true
+    driver.reference.not_nil!.should be_close(-1.0_f32, 1e-6)
+  end
+
+  it "手で固定するときは、固定方向を使わず、今の姿勢を基準にする" do
+    usecase, driver, _, _ = build
+    usecase.settings = Anchor::Settings.new(direction: -1.0)
+    usecase.anchor
+
+    driver.reference.should be_nil
   end
 end

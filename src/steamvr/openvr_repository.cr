@@ -195,9 +195,10 @@ module SteamVR
       )
     end
 
-    # スタンディング空間での全機器の今の姿勢。添字が機器の番号である。
+    # 全機器の今の姿勢。添字が機器の番号である。
+    # universe は姿勢を表す空間で、省くとスタンディング空間になる。
     # 初期化できていなければ空の配列を返す。
-    def device_poses : Array(DevicePose)
+    def device_poses(universe : Int32 = LibOpenVR::TRACKING_UNIVERSE_STANDING) : Array(DevicePose)
       return [] of DevicePose unless @opened
 
       call = Proc(Int32, Float32, LibOpenVR::TrackedDevicePose*, UInt32, Nil).new(
@@ -206,7 +207,7 @@ module SteamVR
       poses = StaticArray(LibOpenVR::TrackedDevicePose, LibOpenVR::MAX_TRACKED_DEVICE_COUNT).new do
         LibOpenVR::TrackedDevicePose.new
       end
-      call.call(LibOpenVR::TRACKING_UNIVERSE_STANDING, 0_f32, poses.to_unsafe, poses.size.to_u32)
+      call.call(universe, 0_f32, poses.to_unsafe, poses.size.to_u32)
 
       poses.to_a.map do |pose|
         DevicePose.new(

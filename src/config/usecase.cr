@@ -37,6 +37,10 @@ module Config
     HEIGHT_SETTLE_SECONDS = 1.0..30.0
     # 矢印を出す秒数。0 は出さないことを表す。
     ANCHOR_MARKER_SECONDS = 0.0..60.0
+    # 横になってから固定するまでに待つ秒数。短すぎると、寝返りの途中で固定する。
+    ANCHOR_LIE_SECONDS = 1.0..120.0
+    # 固定方向（度）。
+    ANCHOR_DIRECTION_DEG = -180.0..180.0
     # 長押しの秒数。短すぎると、持ち直しただけで切り替わる。
     INPUT_HOLD_SECONDS    = 0.5..10.0
     HEIGHT_MIN_CORRECTION = 0.01..1.0
@@ -267,6 +271,7 @@ module Config
         errors << ValidationError.new("睡眠モード", "sleep.oyasumivr.poll_interval_s は 1 から 60 の範囲で指定する")
       end
       validate_anchor(root.anchor, errors)
+      validate_anchor_auto(root.anchor, errors)
       validate_long_press(root.input.long_press, errors)
       unless (1..65535).includes?(root.xsoverlay.port)
         errors << ValidationError.new("XSOverlay", "xsoverlay.port は 1 から 65535 の範囲で指定する")
@@ -285,6 +290,22 @@ module Config
         errors << ValidationError.new(
           "足アンカー",
           "anchor.marker_seconds は #{ANCHOR_MARKER_SECONDS.begin} から #{ANCHOR_MARKER_SECONDS.end} の間で指定する",
+        )
+      end
+    end
+
+    private def validate_anchor_auto(anchor : AnchorSection, errors : Array(ValidationError)) : Nil
+      unless ANCHOR_LIE_SECONDS.includes?(anchor.lie_seconds)
+        errors << ValidationError.new(
+          "足アンカー",
+          "anchor.lie_seconds は #{ANCHOR_LIE_SECONDS.begin} から #{ANCHOR_LIE_SECONDS.end} の間で指定する",
+        )
+      end
+      direction = anchor.direction_deg
+      if direction && !ANCHOR_DIRECTION_DEG.includes?(direction)
+        errors << ValidationError.new(
+          "足アンカー",
+          "anchor.direction_deg は #{ANCHOR_DIRECTION_DEG.begin} から #{ANCHOR_DIRECTION_DEG.end} の間で指定するか、null にする",
         )
       end
     end

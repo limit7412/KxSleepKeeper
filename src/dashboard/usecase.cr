@@ -2,6 +2,7 @@ require "log"
 require "./overlaykit"
 require "./icon"
 require "./models"
+require "./presenter"
 require "./view"
 
 module Dashboard
@@ -80,6 +81,15 @@ module Dashboard
     end
 
     getter page : Page
+
+    # 足の固定方向を決める画面を、利用者が見ているか。
+    #
+    # 見ている間だけ、決めようとしている向きの矢印を VR 空間へ出す。
+    # ダッシュボードを閉じたら矢印も消す。閉じたあとまで足元に残る理由が無い。
+    def aiming? : Bool
+      @page.direction? && @overlay_tab.visible?
+    end
+
     getter tab : String?
     getter guide_tab : String?
     getter scroll : Int32
@@ -134,6 +144,20 @@ module Dashboard
         @page = Page::Guide
         @scroll = 0
       when View::ACTION_CLOSE_GUIDE
+        @page = Page::Status
+        @scroll = 0
+      when View::ACTION_OPEN_DIRECTION
+        @page = Page::Direction
+        @scroll = 0
+        # 開いたことは外へも伝える。決めようとする向きを、保存してある向きから始めるためである。
+        @press.call(action)
+      when View::ACTION_CLOSE_DIRECTION
+        # 保存していない向きは捨てる。次に開くと、保存してある向きから始まる。
+        @page = Page::Status
+        @scroll = 0
+      when Presenter::ACTION_AIM_SAVE
+        # 保存の結末は状態のページの 1 行へ出るので、保存を頼んだら状態のページへ戻る。
+        @press.call(action)
         @page = Page::Status
         @scroll = 0
       else

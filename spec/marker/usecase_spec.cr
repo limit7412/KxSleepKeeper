@@ -173,3 +173,72 @@ describe Marker::Usecase do
     repository.hidden.should eq 0
   end
 end
+
+describe "Marker::Usecase の、向きを決めている間の矢印" do
+  it "腰から、決めようとしている向きへ矢印を伸ばす" do
+    placement = Marker::Usecase.place_along(lying, Math::PI / 2).not_nil!
+    matrix = placement.matrix
+    # 板の上（矢印の向く先）は +X を向く。
+    matrix[1].should be_close(1.0, 1e-6)
+    matrix[9].should be_close(0.0, 1e-6)
+    # 中心は、腰から長さの半分だけ進んだ所にある。
+    matrix[3].should be_close(Marker::Usecase::DEFAULT_LENGTH / 2, 1e-6)
+    matrix[11].should be_close(0.7, 1e-6)
+    matrix[7].should be_close(0.4 - Marker::Usecase::DROP, 1e-6)
+  end
+
+  it "腰が無ければ頭から伸ばし、頭も無ければ置かない" do
+    body = Marker::Body.new(Marker::Point.new(1.0, 0.5, 2.0), nil, nil)
+    placement = Marker::Usecase.place_along(body, 0.0).not_nil!
+    placement.matrix[3].should be_close(1.0, 1e-6)
+    placement.matrix[11].should be_close(2.0 + Marker::Usecase::DEFAULT_LENGTH / 2, 1e-6)
+    Marker::Usecase.place_along(Marker::Body.new(nil, nil, nil), 0.0).should be_nil
+  end
+
+  it "出している間は時間で消さず、向きが変わるか間隔が空いたら置き直す" do
+    repository = FakeMarker.new(lying)
+    usecase = Marker::Usecase.new(repository)
+    start = Time.instant
+
+    usecase.preview(0.0, [1], [2, 3], start).should be_true
+    usecase.previewing?.should be_true
+    repository.shown.size.should eq 1
+    repository.asked.last.should eq({[1], [2, 3]})
+
+    usecase.preview(0.0, [1], [2, 3], start + 10.milliseconds)
+    repository.shown.size.should eq 1
+    usecase.preview(0.1, [1], [2, 3], start + 20.milliseconds)
+    repository.shown.size.should eq 2
+    usecase.preview(0.1, [1], [2, 3], start + 20.milliseconds + Marker::Usecase::FOLLOW_INTERVAL)
+    repository.shown.size.should eq 3
+
+    usecase.step(start + 1.hour)
+    usecase.visible?.should be_true
+    repository.hidden.should eq 0
+  end
+
+  it "やめたら消す。出していなければ何もしない" do
+    repository = FakeMarker.new(lying)
+    usecase = Marker::Usecase.new(repository)
+    usecase.end_preview
+    repository.hidden.should eq 0
+
+    usecase.preview(0.0, [1], [] of Int32)
+    usecase.end_preview
+    repository.hidden.should eq 1
+    usecase.visible?.should be_false
+  end
+
+  it "固定した向きの矢印を出したら、そちらへ切り替わり、やめても消さない" do
+    repository = FakeMarker.new(lying)
+    usecase = Marker::Usecase.new(repository)
+    start = Time.instant
+    usecase.preview(1.0, [1], [2], start)
+    usecase.show([1], [2], 5.seconds, start).should be_true
+    usecase.previewing?.should be_false
+    usecase.end_preview
+    repository.hidden.should eq 0
+    usecase.step(start + 6.seconds)
+    repository.hidden.should eq 1
+  end
+end

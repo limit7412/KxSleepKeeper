@@ -53,6 +53,40 @@ The correction ramps up until the distance exceeds 40 cm.
 
 If KxSleepKeeper exits or stops responding, the driver releases the lock by itself after 10 seconds.
 
+## Setting the direction in advance
+
+The operations above lock to the direction your body has at that moment.
+If you lock after the direction has already drifted in your sleep, the drifted direction becomes the reference.
+To avoid this, you can decide the direction for your legs beforehand and save it.
+
+1. Press "Set direction" in the "Leg anchor direction" band of the dashboard tab
+2. Lie down the way you usually sleep. While the page is open, an arrow for the direction being set stays at your feet
+3. Press "Match my current body direction", or turn the arrow 5 degrees at a time with the counterclockwise and clockwise buttons until it runs along your body
+4. Press "Save"
+
+The saved direction is stored in `anchor.direction_deg` as an angle relative to the play space.
+Set it again after moving the bed or changing the orientation of the play space.
+
+Only automatic locking (the next section and the sleep mode link) uses the saved direction.
+The long press and the buttons still lock to the direction your body has at that moment.
+The saved direction is also not used while `anchor.mode` is `"freeze"`. The automatic locking in the next section does not act with `"freeze"` either.
+
+## Locking automatically when lying down
+
+Turning "Auto anchor" on in the band locks after you have been lying down for 10 seconds and releases 3 seconds after you sit up.
+You can leave it on, so nothing has to be done each night. It is off by default.
+
+Lying down is decided from the positions of the head and hips.
+You count as lying down when the line from head to hips tilts 60 degrees or more from vertical and the two are at least 40 cm apart horizontally.
+You count as up again when the tilt returns to 40 degrees or less. In between, the previous decision is kept.
+Height is not used, so the decision does not change when the play space height is off.
+
+While it is on, lying down for 10 seconds locks even if you do not intend to sleep.
+If you want to move your legs while lying down to talk or watch something, turn it off or release with the long press.
+After a manual release, it does not lock again automatically until you sit up and lie down again.
+
+These angles and times are provisional values chosen without recordings from real hardware.
+
 ## Settings
 
 | Key | Default | Meaning |
@@ -60,6 +94,9 @@ If KxSleepKeeper exits or stops responding, the driver releases the lock by itse
 | `anchor.enabled` | `true` | Whether to use the foot direction lock |
 | `anchor.mode` | `"direction"` | `"direction"` restores only the direction and keeps foot motion. `"freeze"` holds the hips and feet at the pose they had when locked |
 | `anchor.follow_sleep` | `true` | Lock when OyasumiVR enters sleep mode and release when it leaves. Only acts when `sleep.oyasumivr.enabled` is true |
+| `anchor.auto_lie` | `false` | Lock after you stay lying down, and release when you sit up |
+| `anchor.lie_seconds` | `10.0` | Seconds lying down before locking. 1 to 120 |
+| `anchor.direction_deg` | none | Reference direction (degrees) for automatic locking. Written by "Set direction" in the dashboard. -180 to 180 |
 | `anchor.tracking_system` | `"standable"` | Tracking system name of the trackers to act on |
 | `anchor.marker_seconds` | `5.0` | How long the arrow stays. `0` disables it |
 | `input.long_press.enabled` | `true` | Whether the long press toggles the lock |

@@ -52,7 +52,8 @@ describe Dashboard::Settings do
     form, _, _ = settings_form
     form.tabs.flat_map(&.settings).map(&.key).reject(&.empty?).should eq [
       "height.mode", "height.settle_seconds", "height.min_correction_m", "height.max_correction_m",
-      "anchor.enabled", "anchor.mode", "anchor.follow_sleep", "anchor.marker_seconds", "anchor.tracking_system",
+      "anchor.enabled", "anchor.mode", "anchor.follow_sleep", "anchor.auto_lie", "anchor.lie_seconds",
+      "anchor.marker_seconds", "anchor.tracking_system",
       "input.long_press.enabled", "input.long_press.button", "input.long_press.hands",
       "input.long_press.hold_seconds", "input.long_press.haptics",
       "sleep.oyasumivr.enabled", "sleep.oyasumivr.poll_interval_s",
