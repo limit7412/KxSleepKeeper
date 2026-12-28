@@ -69,7 +69,7 @@ Set it again after moving the bed or changing the orientation of the play space.
 
 Only automatic locking (the next section and the sleep mode link) uses the saved direction.
 The long press and the buttons still lock to the direction your body has at that moment.
-The saved direction is also not used while `anchor.mode` is `"freeze"`.
+The saved direction is also not used while `anchor.mode` is `"freeze"`. The automatic locking in the next section does not act with `"freeze"` either.
 
 ## Locking automatically when lying down
 

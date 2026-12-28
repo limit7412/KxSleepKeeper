@@ -411,7 +411,9 @@ module Anchor
     # 動くのは姿勢が替わった時だけである。横になっている間に利用者が手で解除したら、
     # 次に起き上がって横になるまで、固定し直さない。
     private def follow_posture(now : Time::Instant) : Nil
-      unless @settings.enabled && @settings.auto_lie
+      # 姿勢をそのまま保つ方式では行わない。固定している間は、読める腰の位置もドライバが止めた位置になり、
+      # 起き上がったことを読み取れない。解除できない固定を自動で掛けるわけにはいかない。
+      unless @settings.enabled && @settings.auto_lie && @settings.mode.direction?
         @posture.reset
         @lie_pending = false
         @rise_pending = false

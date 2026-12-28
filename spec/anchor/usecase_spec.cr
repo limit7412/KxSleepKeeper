@@ -468,16 +468,17 @@ describe Anchor::Usecase do
       driver.reference.should be_nil
     end
 
-    it "姿勢をそのまま保つ方式では、固定方向を渡さない" do
+    it "姿勢をそのまま保つ方式では、横になっても自動で固定しない" do
       usecase, driver, directory, _ = build
       usecase.settings = Anchor::Settings.new(mode: Anchor::Mode::Freeze, auto_lie: true, direction: 0.5)
       directory.current = FakeDirectory::LYING
       start = Time.instant
       usecase.step(start)
       usecase.step(start + 11.seconds)
+      usecase.step(start + 30.seconds)
 
-      usecase.anchored?.should be_true
-      driver.reference.should be_nil
+      usecase.anchored?.should be_false
+      driver.commands.should_not contain(Anchor::Protocol::COMMAND_ANCHOR)
     end
 
     it "起き上がって待つ長さが過ぎたら、解除する" do

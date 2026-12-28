@@ -1256,7 +1256,7 @@ module KxSleepKeeper
       correction = status ? status.stage1.correction + status.stage2.correction : 0.0
       Dashboard::AnchorState.new(
         @anchor.link, @anchor.anchored?, @anchor.settings.mode, correction * 180.0 / Math::PI,
-        waiting: @anchor.settings.auto_lie && !@anchor.anchored?)
+        waiting: @anchor.settings.auto_lie && @anchor.settings.mode.direction? && !@anchor.anchored?)
     end
 
     # ダッシュボードのタブを 1 拍進め、押された操作を行う。
@@ -1306,6 +1306,13 @@ module KxSleepKeeper
       # 設定を書く役目を別のプロセスへ渡した後は書かない。
       if @config_handed_over
         note(Runtime::I18n.t("dashboard.settings.updating"))
+        return false
+      end
+
+      # 設定ファイルを読めていない間は、書かずに反映だけが行われる。保存できたとは知らせない。
+      # 読めなかったファイルをここで置き換えることもしない。画面に出していない項目まで既定値へ戻してしまう。
+      unless @config.readable?
+        note(Runtime::I18n.t("dashboard.direction.unreadable"))
         return false
       end
 

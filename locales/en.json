@@ -266,7 +266,7 @@
   "dashboard.direction.detail_auto_unset": "Anchors to your body direction at the time you lie down",
   "dashboard.direction.detail_saved": "Used when anchoring automatically",
   "dashboard.direction.detail_unset": "Set a direction to use it when anchoring automatically",
-  "dashboard.direction.detail_freeze": "Not used while the method is \"Freeze\"",
+  "dashboard.direction.detail_freeze": "The saved direction and auto anchor are not used while the method is \"Full freeze\"",
   "dashboard.direction.auto_on": "Auto anchor: On",
   "dashboard.direction.auto_off": "Auto anchor: Off",
   "dashboard.direction.set": "Set direction",
@@ -288,6 +288,7 @@
   "dashboard.aim.no_body": "Hip and foot positions are not available",
   "settings.anchor.auto_lie": "Anchor automatically when lying down",
   "settings.anchor.lie_seconds": "Seconds lying down before anchoring",
-  "settings.anchor.auto_lie_note": "Anchors after you stay lying down, and releases when you sit up. Uses the saved direction if one is set",
-  "guide.anchor.auto_lie": "Anchors automatically after lying down for {seconds} s, and releases when you sit up"
+  "settings.anchor.auto_lie_note": "Anchors after you stay lying down, and releases when you sit up. Uses the saved direction if one is set. Does not act with \"Full freeze\"",
+  "guide.anchor.auto_lie": "Anchors automatically after lying down for {seconds} s, and releases when you sit up",
+  "dashboard.direction.unreadable": "Cannot save because the settings file could not be read. Save again from the Settings page"
 }

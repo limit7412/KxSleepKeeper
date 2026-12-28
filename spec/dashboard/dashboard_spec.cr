@@ -744,7 +744,7 @@ describe "Dashboard の足の固定方向" do
 
   it "完全固定の間は、決めた向きを使わないことを出す" do
     band = with_direction(mode: Anchor::Mode::Freeze).direction.not_nil!
-    band.detail.should eq "固定の方式が「完全固定」の間は使いません"
+    band.detail.should eq "固定の方式が「完全固定」の間は、固定方向も自動の固定も使いません"
   end
 
   it "自動で固定が入で、まだ固定していない間は、札に待機中と出す" do
