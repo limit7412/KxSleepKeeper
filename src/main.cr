@@ -134,6 +134,10 @@ module KxSleepKeeper
       @update_staged_tag = nil.as(String?)
       # 覚えてある結末がどのチャンネルのものか。今の設定と突き合わせるために持つ。
       @update_last_channel = nil.as(String?)
+      # 今のチャンネルの確認が最後に終わった時刻。ダッシュボードの更新のページへ出す。
+      @update_checked_at = nil.as(Time?)
+      # ダウンロードや適用の結末。ダッシュボードの更新のページの 1 行へ出す。
+      @update_notice = ""
       @height = Height::Usecase.new(Height::OpenVRRepository.new(@openvr))
       # 睡眠中かを読む先。使うかどうかは apply で設定から決める。
       @oyasumivr = OyasumiVR::Repository.new(OyasumiVR::NetworkClient.new)
@@ -401,12 +405,15 @@ module KxSleepKeeper
           if channel == @config.current.update.channel
             @update_last_channel = channel
             @update_last_result = result
+            # 比べられない版では確認そのものを行っていないので、時刻を残さない。
+            @update_checked_at = Time.local unless result.outcome.unknown?
             @update_last_notified =
               notify_update(manual ? result : @update.suppress_notified(result), manual)
           else
             # 覚えてある結末は今のチャンネルのものではなくなった。
             # 保留した要求へこれを返すわけにはいかない。
             @update_last_channel = nil
+            @update_checked_at = nil
             # 確認の最中にチャンネルが変わっていた。この結果は今の設定のものではない。
             # stable を選び直した利用者へプレリリースのバルーンを出すわけにはいかない。
             #
@@ -691,28 +698,29 @@ module KxSleepKeeper
         @stopping = true
       in .replaced?
         # 置き換えは済んでいる。起動し直せなかっただけであり、取り直す必要は無い。
-        @errors.notify(
-          Runtime::I18n.t("notify.update_relaunch_failed.title"),
-          Runtime::I18n.t("notify.update_relaunch_failed.body"),
-        )
+        report_update("update_relaunch_failed")
       in .failed?
-        @errors.notify(
-          Runtime::I18n.t("notify.update_apply_failed.title"),
-          Runtime::I18n.t("notify.update_apply_failed.body"),
-        )
+        report_update("update_apply_failed")
       in .broken?
         # 復旧の案内は hand_over_to_staged が出している。重ねない。
       in .postponed?
-        @errors.notify(
-          Runtime::I18n.t("notify.update_postponed.title"),
-          Runtime::I18n.t("notify.update_postponed.body"),
-        )
+        report_update("update_postponed")
       in .none?
         Log.info { "取得しておいた更新が無いため適用しない" }
       end
 
       @update_staged_tag = @installer.staged(@config.current.update.channel).try(&.tag)
       update_tray_state
+    end
+
+    # ダウンロードや適用の結末を知らせる。
+    #
+    # バルーンに加えて、ダッシュボードの更新のページの 1 行へ見出しを出す。
+    # HMD を被っている間はバルーンが見えず、そこで押した操作の結末が届かない。
+    private def report_update(key : String, vars = {} of String => String) : Nil
+      title = Runtime::I18n.t("notify.#{key}.title")
+      @update_notice = "#{Time.local.to_s("%H:%M")} #{title}"
+      @errors.notify(title, Runtime::I18n.t("notify.#{key}.body", vars))
     end
 
     # 置き換えた実行ファイルの起動がどこまで進んだか。
@@ -793,10 +801,7 @@ module KxSleepKeeper
       end
 
       unless release.asset
-        @errors.notify(
-          Runtime::I18n.t("notify.update_no_asset.title"),
-          Runtime::I18n.t("notify.update_no_asset.body"),
-        )
+        report_update("update_no_asset")
         return
       end
 
@@ -817,10 +822,7 @@ module KxSleepKeeper
             # プレリリースが入る。実行中より新しいかどうかでは、これを止められない。
             if channel == @config.current.update.channel
               @update_staged_tag = release.tag
-              @errors.notify(
-                Runtime::I18n.t("notify.update_downloaded.title"),
-                Runtime::I18n.t("notify.update_downloaded.body", {"version" => release.tag}),
-              )
+              report_update("update_downloaded", {"version" => release.tag})
             else
               Log.info do
                 "取得の最中にチャンネルが変わったため取得したものを捨てる: " \
@@ -833,10 +835,7 @@ module KxSleepKeeper
         rescue exception
           # 取ってきたものは Installer が捨てている。押し直せば取り直せる。
           Log.error(exception: exception) { Runtime::I18n.log_text("error.update_download") }
-          @errors.notify(
-            Runtime::I18n.t("notify.update_download_failed.title"),
-            Runtime::I18n.t("notify.update_download_failed.body"),
-          )
+          report_update("update_download_failed")
         ensure
           @update_downloading = false
           update_tray_state
@@ -1173,6 +1172,55 @@ module KxSleepKeeper
       report_driver(@driver.remove(driver_loaded?))
     end
 
+    # ダッシュボードの更新のページへ出す、更新の様子。
+    private def update_state : Dashboard::UpdateState
+      section = @config.current.update
+      phase = update_phase(section.channel)
+      tag =
+        case phase
+        when .staged?                               then @update_staged_tag
+        when .available?, .no_asset?, .downloading? then @update.available(section.channel).try(&.tag)
+        end
+      Dashboard::UpdateState.new(
+        phase: phase,
+        version: VERSION,
+        channel: section.channel,
+        tag: tag,
+        auto_check: section.check_enabled,
+        checked_at: @update_last_channel == section.channel ? @update_checked_at : nil,
+        notice: @update_notice,
+      )
+    end
+
+    # 更新がどこまで進んでいるか。
+    #
+    # 進んでいる操作を先に見る。ダウンロード済みの版がある間は、そのあとの確認の結末より、適用できることを出す。
+    # 並びはトレイの項目の選び方（update_progress）と揃えてある。
+    private def update_phase(channel : String) : Dashboard::UpdatePhase
+      return Dashboard::UpdatePhase::Broken if @update_broken
+      return Dashboard::UpdatePhase::Downloading if @update_downloading
+      return Dashboard::UpdatePhase::Staged if @update_staged_tag
+      return Dashboard::UpdatePhase::Checking if @update_checking
+      if release = @update.available(channel)
+        return release.asset ? Dashboard::UpdatePhase::Available : Dashboard::UpdatePhase::NoAsset
+      end
+      # 比べられない版では、押しても確認を行わない。押す前からそう出しておく。
+      return Dashboard::UpdatePhase::Unknown unless Update::Version.parse?(VERSION)
+
+      # 直近の確認が今のチャンネルのものなら、その結末を出す。取れなかったことは、ここにしか残らない。
+      if @update_last_channel == channel && (result = @update_last_result)
+        case result.outcome
+        in .unreachable?             then return Dashboard::UpdatePhase::Unreachable
+        in .incomplete?              then return Dashboard::UpdatePhase::Incomplete
+        in .unknown?                 then return Dashboard::UpdatePhase::Unknown
+        in .up_to_date?, .available? then return Dashboard::UpdatePhase::UpToDate
+        end
+      end
+      return Dashboard::UpdatePhase::Unchecked unless @update.checked?(channel)
+
+      @update.complete? ? Dashboard::UpdatePhase::UpToDate : Dashboard::UpdatePhase::Incomplete
+    end
+
     # 起動のときに、登録してあるドライバを本体の版へ合わせ、使わなくなった版のフォルダを消す。
     #
     # 自動更新は実行ファイルだけを入れ替える。ここで合わせないと、本体だけが新しくなって版がずれる。
@@ -1339,6 +1387,7 @@ module KxSleepKeeper
         direction: direction_state,
         aim: aim_state,
         driver: driver_state,
+        update: update_state,
       )
     end
 
@@ -1383,13 +1432,16 @@ module KxSleepKeeper
           if save_anchor(&.with_anchor_auto_lie(enabled))
             note(Runtime::I18n.t(enabled ? "dashboard.direction.auto_turned_on" : "dashboard.direction.auto_turned_off"))
           end
-        when Dashboard::Presenter::ACTION_DRIVER_INSTALL then handle(Runtime::Tray::Command::InstallDriver)
-        when Dashboard::Presenter::ACTION_DRIVER_REMOVE  then handle(Runtime::Tray::Command::RemoveDriver)
-        when Dashboard::View::ACTION_OPEN_DIRECTION      then @aim.open
-        when Dashboard::Presenter::ACTION_AIM_LEFT       then @aim.turn(1)
-        when Dashboard::Presenter::ACTION_AIM_RIGHT      then @aim.turn(-1)
-        when Dashboard::Presenter::ACTION_AIM_FIT        then @aim.fit
-        when Dashboard::Presenter::ACTION_AIM_RESET      then @aim.reset
+        when Dashboard::Presenter::ACTION_DRIVER_INSTALL  then handle(Runtime::Tray::Command::InstallDriver)
+        when Dashboard::Presenter::ACTION_DRIVER_REMOVE   then handle(Runtime::Tray::Command::RemoveDriver)
+        when Dashboard::Presenter::ACTION_UPDATE_CHECK    then handle(Runtime::Tray::Command::CheckUpdate)
+        when Dashboard::Presenter::ACTION_UPDATE_DOWNLOAD then handle(Runtime::Tray::Command::DownloadUpdate)
+        when Dashboard::Presenter::ACTION_UPDATE_APPLY    then handle(Runtime::Tray::Command::ApplyUpdate)
+        when Dashboard::View::ACTION_OPEN_DIRECTION       then @aim.open
+        when Dashboard::Presenter::ACTION_AIM_LEFT        then @aim.turn(1)
+        when Dashboard::Presenter::ACTION_AIM_RIGHT       then @aim.turn(-1)
+        when Dashboard::Presenter::ACTION_AIM_FIT         then @aim.fit
+        when Dashboard::Presenter::ACTION_AIM_RESET       then @aim.reset
         when Dashboard::Presenter::ACTION_AIM_SAVE
           degrees = @aim.degrees
           if save_anchor(&.with_anchor_direction(degrees))

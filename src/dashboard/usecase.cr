@@ -15,7 +15,7 @@ module Dashboard
   # ボタンが押されたときの処理（press）、設定の変え方（change、input）は、どれも外から渡す。
   #
   # レーザーで押された位置は、直前に描いた画面の押せる場所と突き合わせる。
-  # ページ（状態、設定、使い方、足の固定方向、ドライバ）の行き来はここで済ませ、設定の変更は change へ頼む。
+  # ページ（状態、設定、使い方、足の固定方向、ドライバ、更新）の行き来はここで済ませ、設定の変更は change へ頼む。
   class Usecase
     Log = ::Log.for("dashboard")
 
@@ -67,6 +67,8 @@ module Dashboard
       @close_warned = false
       # ドライバの取り外しを、いちど押したか。押したあとにもういちど押すと、取り外す。
       @remove_warned = false
+      # 更新の適用を、いちど押したか。押したあとにもういちど押すと、本体を入れ替えて起動し直す。
+      @apply_warned = false
       @drawn_confirm = false
       @drawn_notice = ""
       @hits = [] of Hit
@@ -139,6 +141,8 @@ module Dashboard
       # ドライバの取り外しも同じで、続けて 2 回押したときだけ行う。
       remove_warned = @remove_warned
       @remove_warned = false
+      apply_warned = @apply_warned
+      @apply_warned = false
 
       case action
       when View::ACTION_OPEN_SETTINGS
@@ -172,6 +176,18 @@ module Dashboard
           @press.call(action)
         else
           @remove_warned = true
+        end
+      when View::ACTION_OPEN_UPDATE
+        @page = Page::Update
+        @scroll = 0
+      when View::ACTION_CLOSE_UPDATE
+        @page = Page::Status
+        @scroll = 0
+      when Presenter::ACTION_UPDATE_APPLY
+        if apply_warned
+          @press.call(action)
+        else
+          @apply_warned = true
         end
       when Presenter::ACTION_AIM_SAVE
         # 保存の結末は状態のページの 1 行へ出るので、保存を頼んだら状態のページへ戻る。
@@ -301,6 +317,7 @@ module Dashboard
       @editing = nil
       @close_warned = false
       @remove_warned = false
+      @apply_warned = false
       # 押せなくても画面は見られるので、失敗しても先へ進む。
       unless @repository.enable_pointer(handle, View::WIDTH, View::HEIGHT)
         Log.warn { "ダッシュボードをレーザーで操作できるようにできなかった" }
@@ -334,7 +351,9 @@ module Dashboard
       tab = @page.guide? ? @guide_tab : @tab
       unchanged = snapshot == @drawn && @page == @drawn_page && tab == @drawn_tab
       same_place = @scroll == @drawn_scroll && @scroller.position == @drawn_inner
-      return if unchanged && same_place && notice == @drawn_notice && @remove_warned == @drawn_confirm
+      # 2 回押して行う操作は、ページごとに 1 つだけである。どちらを押したあとかは、開いているページで決まる。
+      confirm = @remove_warned || @apply_warned
+      return if unchanged && same_place && notice == @drawn_notice && confirm == @drawn_confirm
 
       canvas = @canvas.call
       unless canvas
@@ -345,7 +364,7 @@ module Dashboard
         return
       end
 
-      hits = @view.render(canvas, snapshot, @page, tab, @scroll, notice, @scroller.position, @remove_warned)
+      hits = @view.render(canvas, snapshot, @page, tab, @scroll, notice, @scroller.position, confirm)
       # 欄の終わりを越えて頼んだ位置は、実際に出した位置へ合わせる。合わせないと、戻すときに越えた分だけ余計に押すことになる。
       @scroller.sync
       if @repository.set_raw(handle, canvas.rgba, canvas.pixel_width, canvas.pixel_height)
@@ -358,7 +377,7 @@ module Dashboard
         @drawn_scroll = @scroll
         @drawn_inner = @scroller.position
         @drawn_notice = notice
-        @drawn_confirm = @remove_warned
+        @drawn_confirm = confirm
       end
     end
 

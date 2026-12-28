@@ -1065,3 +1065,196 @@ describe "Dashboard のドライバのページ" do
     end
   end
 end
+
+private def with_update(
+  phase = Dashboard::UpdatePhase::UpToDate, tag : String? = nil, channel = "stable", auto_check = true,
+  checked_at : Time? = nil, notice = "",
+)
+  Dashboard::Presenter.new(translate).snapshot(state.copy_with(
+    update: Dashboard::UpdateState.new(phase, "1.2.3", channel, tag, auto_check, checked_at, notice)))
+end
+
+describe "Dashboard の更新のページ" do
+  before_each { Runtime::I18n.locale = "ja" }
+  after_each { Runtime::I18n.locale = Runtime::I18n::DEFAULT_LOCALE }
+
+  it "更新の様子を渡されなければ、開くボタンを出さない" do
+    snapshot.update.should be_nil
+    hits = view.render(Dashboard::RecordingCanvas.new, snapshot)
+    hits.map(&.action).should_not contain(Dashboard::View::ACTION_OPEN_UPDATE)
+  end
+
+  it "最新なら、確認だけを押せる" do
+    panel = with_update(checked_at: Time.local(2026, 12, 28, 3, 4)).update.not_nil!
+    panel.value.should eq "最新です"
+    panel.tone.should eq Dashboard::Tone::Ok
+    panel.check_label.should eq "更新を確認"
+    panel.can_check.should be_true
+    panel.next_label.should eq "ダウンロード"
+    panel.can_next.should be_false
+    panel.attention.should be_false
+    panel.lines.should eq [
+      "実行中: 1.2.3", "チャンネル: 安定版", "自動の確認: 入（起動時と 24 時間ごと）", "最後の確認: 12-28 03:04",
+    ]
+  end
+
+  it "自動の確認を切っていて、まだ確認していなければ、そのことを出す" do
+    panel = with_update(Dashboard::UpdatePhase::Unchecked, channel: "test", auto_check: false).update.not_nil!
+    panel.value.should eq "未確認"
+    panel.can_check.should be_true
+    panel.lines.should eq ["実行中: 1.2.3", "チャンネル: テスト版", "自動の確認: 切", "最後の確認: まだ"]
+  end
+
+  it "確認している間は、確認を押せなくする" do
+    panel = with_update(Dashboard::UpdatePhase::Checking).update.not_nil!
+    panel.value.should eq "確認中…"
+    panel.check_label.should eq "確認中…"
+    panel.can_check.should be_false
+    panel.can_next.should be_false
+  end
+
+  it "新しい版があれば、ダウンロードを押せて、開くボタンを目立たせる" do
+    panel = with_update(Dashboard::UpdatePhase::Available, "1.3.0").update.not_nil!
+    panel.value.should eq "1.3.0 があります"
+    panel.next_action.should eq Dashboard::Presenter::ACTION_UPDATE_DOWNLOAD
+    panel.can_next.should be_true
+    panel.restarts.should be_false
+    panel.attention.should be_true
+  end
+
+  it "実行ファイルが添付されていない版は、ダウンロードを押せなくして進む先を出す" do
+    panel = with_update(Dashboard::UpdatePhase::NoAsset, "1.3.0").update.not_nil!
+    panel.value.should eq "1.3.0 があります"
+    panel.tone.should eq Dashboard::Tone::Warn
+    panel.detail.should contain("リリースページ")
+    panel.can_next.should be_false
+    panel.attention.should be_false
+  end
+
+  it "ダウンロードしている間は、確認もダウンロードも押せなくする" do
+    panel = with_update(Dashboard::UpdatePhase::Downloading, "1.3.0").update.not_nil!
+    panel.value.should eq "1.3.0 を取得中…"
+    panel.next_label.should eq "ダウンロード中…"
+    panel.can_check.should be_false
+    panel.can_next.should be_false
+  end
+
+  it "ダウンロードが済んだら、右のボタンを適用に替える" do
+    panel = with_update(Dashboard::UpdatePhase::Staged, "1.3.0").update.not_nil!
+    panel.value.should eq "1.3.0 を適用できます"
+    panel.next_label.should eq "適用して再起動"
+    panel.next_action.should eq Dashboard::Presenter::ACTION_UPDATE_APPLY
+    panel.can_next.should be_true
+    panel.restarts.should be_true
+    panel.attention.should be_true
+    # 別のチャンネルを確かめ直せるよう、確認は押せるままにする。
+    panel.can_check.should be_true
+  end
+
+  it "確認できなかったときは、理由を出して、確認を押し直せるようにする" do
+    panel = with_update(Dashboard::UpdatePhase::Unreachable).update.not_nil!
+    panel.value.should eq "確認できませんでした"
+    panel.tone.should eq Dashboard::Tone::Warn
+    panel.detail.should contain("ネットワーク")
+    panel.can_check.should be_true
+
+    with_update(Dashboard::UpdatePhase::Incomplete).update.not_nil!.detail.should contain("リリースページ")
+  end
+
+  it "実行ファイルが元の場所に無い間は、どのボタンも押せなくする" do
+    panel = with_update(Dashboard::UpdatePhase::Broken).update.not_nil!
+    panel.value.should eq "復旧が必要です"
+    panel.tone.should eq Dashboard::Tone::Ng
+    panel.can_check.should be_false
+    panel.can_next.should be_false
+  end
+
+  it "更新のボタンを押すとページへ移り、状態、注記、ボタンを出す" do
+    rig = Rig.new(with_update(Dashboard::UpdatePhase::Available, "1.3.0", notice: "03:04 更新をダウンロードできませんでした"))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_UPDATE)
+    rig.usecase.page.should eq(Dashboard::Page::Update)
+    rig.pressed.should be_empty
+
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, rig.snapshot, Dashboard::Page::Update)
+    canvas.texts.should contain("本体の更新")
+    canvas.texts.should contain("1.3.0 があります")
+    canvas.texts.should contain("実行中: 1.2.3")
+    canvas.texts.should contain("03:04 更新をダウンロードできませんでした")
+    canvas.texts.should_not contain("直近の記録")
+    hits.map(&.action).should eq([
+      Dashboard::View::ACTION_CLOSE_UPDATE, Dashboard::Presenter::ACTION_UPDATE_CHECK,
+      Dashboard::Presenter::ACTION_UPDATE_DOWNLOAD,
+    ])
+
+    rig.act(Dashboard::View::ACTION_CLOSE_UPDATE)
+    rig.usecase.page.should eq(Dashboard::Page::Status)
+  end
+
+  it "押せないボタンは、押せる場所へ入れない" do
+    hits = view.render(Dashboard::RecordingCanvas.new, with_update(Dashboard::UpdatePhase::Checking), Dashboard::Page::Update)
+    hits.map(&.action).should eq([Dashboard::View::ACTION_CLOSE_UPDATE])
+  end
+
+  it "更新のボタンは、ドライバ、使い方、設定のボタンの左に並ぶ" do
+    shown = with_update.copy_with(settings: with_settings.settings, guide: with_guide.guide, driver: with_driver.driver)
+    hits = view.render(Dashboard::RecordingCanvas.new, shown)
+    opens = hits.select(&.action.ends_with?(".open")).sort_by!(&.x).map(&.action)
+    opens.should eq([
+      Dashboard::View::ACTION_OPEN_UPDATE, Dashboard::View::ACTION_OPEN_DRIVER,
+      Dashboard::View::ACTION_OPEN_GUIDE, Dashboard::View::ACTION_OPEN_SETTINGS,
+    ])
+    hits.all? { |hit| hit.x >= Dashboard::View::MARGIN }.should be_true
+  end
+
+  it "確認とダウンロードは、押すとその操作を伝える" do
+    rig = Rig.new(with_update(Dashboard::UpdatePhase::Available, "1.3.0"))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_UPDATE)
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_CHECK)
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_DOWNLOAD)
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_UPDATE_CHECK, Dashboard::Presenter::ACTION_UPDATE_DOWNLOAD])
+  end
+
+  it "適用は、2 回押すまで行わない。1 回目はボタンの字を替える" do
+    shown = with_update(Dashboard::UpdatePhase::Staged, "1.3.0")
+    rig = Rig.new(shown)
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_UPDATE)
+
+    frames = rig.overlay.frames
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_APPLY)
+    rig.pressed.should be_empty
+    rig.overlay.frames.should eq(frames + 1)
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, shown, Dashboard::Page::Update, confirm: true)
+    canvas.texts.should contain("もう一度押すと再起動します")
+    canvas.texts.should_not contain("適用して再起動")
+
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_APPLY)
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_UPDATE_APPLY])
+  end
+
+  it "適用のあとに別の操作を挟んだら、もう一度確かめるところから始める" do
+    rig = Rig.new(with_update(Dashboard::UpdatePhase::Staged, "1.3.0"))
+    rig.tick
+    rig.act(Dashboard::View::ACTION_OPEN_UPDATE)
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_APPLY)
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_CHECK)
+    rig.act(Dashboard::Presenter::ACTION_UPDATE_APPLY)
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_UPDATE_CHECK])
+  end
+
+  it "英語でも、どの文言も引ける" do
+    Runtime::I18n.locale = "en"
+    Dashboard::UpdatePhase.each do |phase|
+      %w[stable test].each do |channel|
+        panel = with_update(phase, "1.3.0", channel).update.not_nil!
+        texts = [panel.value, panel.detail, panel.check_label, panel.next_label] + panel.lines + panel.notes
+        texts.each { |text| text.should_not start_with("dashboard.") }
+        panel.lines[1].should_not contain("settings.")
+      end
+    end
+  end
+end

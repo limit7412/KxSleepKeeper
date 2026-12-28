@@ -19,6 +19,8 @@ module Dashboard
     ACTION_CLOSE_DIRECTION = "direction.close"
     ACTION_OPEN_DRIVER     = "driver.open"
     ACTION_CLOSE_DRIVER    = "driver.close"
+    ACTION_OPEN_UPDATE     = "update.open"
+    ACTION_CLOSE_UPDATE    = "update.close"
     # 設定の操作は "set:<行の名前>:<向き>" の形にする。向きは -1（前、減らす）、0（切り替え、押す）、1（次、増やす）。
     ACTION_SET_PREFIX = OvrOverlaykit::Action::SET_PREFIX
     # タブを切り替える行動は "tab:<タブの名前>" の形にする。
@@ -83,12 +85,14 @@ module Dashboard
     end
 
     # 見出しの右に置くボタン。right はボタンの右端で、省くと画面の右端へ寄せる。
+    # primary を真にすると、ほかのボタンより目立つ色で描く。
     private def header_button(
       canvas : Canvas, hits : Array(Hit), label : String, action : String, right : Float64 = WIDTH - MARGIN,
+      primary : Bool = false,
     ) : Nil
       x = right - HEADER_BUTTON_W
       y = 44.0 - HEADER_BUTTON_H / 2
-      WIDGETS.button(canvas, x, y, HEADER_BUTTON_W, HEADER_BUTTON_H, label)
+      WIDGETS.button(canvas, x, y, HEADER_BUTTON_W, HEADER_BUTTON_H, label, primary: primary)
       hits << Hit.new(x, y, HEADER_BUTTON_W, HEADER_BUTTON_H, action)
     end
 
