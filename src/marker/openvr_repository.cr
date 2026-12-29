@@ -28,6 +28,8 @@ module Marker
       # 関数テーブルと板を受け取ったときの初期化の番号。変わっていたら取り直す。
       @table_session = 0_i64
       @handle = LibOverlay::OVERLAY_HANDLE_INVALID
+      # 今の板へ送ってある画像。同じ画像を送り直さないために、画素の置き場所で覚える。
+      @uploaded = Pointer(UInt8).null
     end
 
     def body(hips : Array(Int32), feet : Array(Int32)) : Body
@@ -41,8 +43,13 @@ module Marker
       return false unless handle
       table = @table
 
-      raw = Proc(UInt64, Void*, UInt32, UInt32, UInt32, Int32).new(table.value.set_overlay_raw, Pointer(Void).null)
-      return false unless check("SetOverlayRaw", raw.call(handle, pixels.to_unsafe.as(Void*), width.to_u32, height.to_u32, 4_u32))
+      # 画像は、板へまだ送っていないときだけ送る。
+      # 置き直すたびに送ると、SteamVR が前の画像を受け取り終える前に次が届き、要求が失敗する。
+      unless @uploaded == pixels.to_unsafe
+        raw = Proc(UInt64, Void*, UInt32, UInt32, UInt32, Int32).new(table.value.set_overlay_raw, Pointer(Void).null)
+        return false unless check("SetOverlayRaw", raw.call(handle, pixels.to_unsafe.as(Void*), width.to_u32, height.to_u32, 4_u32))
+        @uploaded = pixels.to_unsafe
+      end
 
       width_m = Proc(UInt64, Float32, Int32).new(table.value.set_overlay_width_in_meters, Pointer(Void).null)
       return false unless check("SetOverlayWidthInMeters", width_m.call(handle, placement.width_m))
@@ -99,6 +106,7 @@ module Marker
       @table = @openvr.interface(IVROVERLAY_VERSION).as(LibOverlay::IVROverlayFnTable*)
       @table_session = @openvr.session
       @handle = LibOverlay::OVERLAY_HANDLE_INVALID
+      @uploaded = Pointer(UInt8).null
       if @table.null?
         Log.warn { "SteamVR が #{IVROVERLAY_VERSION} に対応していないため、矢印を出せない" }
         return nil

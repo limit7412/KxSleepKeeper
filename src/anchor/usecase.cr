@@ -74,6 +74,8 @@ module Anchor
       # 起き上がったことによる解除を、まだ果たせていないか。
       @rise_pending = false
       @next_rise_retry = nil.as(Time::Instant?)
+      # 直近の固定で基準にした固定方向（スタンディング空間、ラジアン）。今の姿勢を基準にしたなら nil である。
+      @reference = nil.as(Float64?)
     end
 
     # 待つ長さを過ぎて確定した姿勢。自動の固定を切っている間は Unknown である。
@@ -104,11 +106,15 @@ module Anchor
       @anchored ? release(Reason::Manual) : anchor(Reason::Manual)
     end
 
-    # 今の向きを基準にして固定する。固定している間に呼ぶと、基準を取り直す。
+    # 固定する。固定している間に呼ぶと、基準を取り直す。
+    #
+    # 基準は、固定方向を決めてあればその向き、決めていなければ今の姿勢である。
+    # 自動の固定と同じ基準を使う。操作によって固定される向きが違うと、
+    # 利用者は保存した向きがどこで使われるのかを覚えていなければならない。
     def anchor(reason : Reason = Reason::Manual) : Outcome
       # 利用者が自分で操作したら、自動の固定と解除の試し直しはやめる。
       forget_pending if reason.manual?
-      outcome, targets = try_anchor
+      outcome, targets = try_anchor(@settings.direction)
       @targets = targets if outcome.anchored?
       report(outcome, reason, targets)
       outcome
@@ -178,8 +184,8 @@ module Anchor
       @rise_pending = false
     end
 
-    # direction は基準にする向き（スタンディング空間、ラジアン）である。渡さなければ、今の姿勢を基準にする。
-    private def try_anchor(direction : Float64? = nil) : {Outcome, Array(Target)}
+    # direction は基準にする向き（スタンディング空間、ラジアン）である。nil なら、今の姿勢を基準にする。
+    private def try_anchor(direction : Float64?) : {Outcome, Array(Target)}
       none = [] of Target
       return {Outcome::Disabled, none} unless @settings.enabled
       return {Outcome::NotConnected, none} unless @directory.available?
@@ -191,8 +197,10 @@ module Anchor
         return {Outcome::NoTrackers, none}
       end
 
-      status = call(Protocol.anchor_request(@settings.mode, HEAD_INDEX, targets, reference_for(direction)))
+      reference = reference_for(direction)
+      status = call(Protocol.anchor_request(@settings.mode, HEAD_INDEX, targets, reference))
       return {link_failure, none} unless status
+      @reference = reference && direction
 
       outcome =
         case status.result
@@ -357,7 +365,7 @@ module Anchor
       return if next_retry && now < next_retry
 
       if @anchored
-        # 利用者が先に手で固定していた。その基準を尊重して、取り直さない。
+        # 利用者が先に手で固定していた。固定し直すと振動と矢印が出るので、取り直さない。
         @sleep_pending = false
         return
       end
@@ -449,7 +457,7 @@ module Anchor
       return if next_retry && now < next_retry
 
       if @anchored
-        # 先に固定されていた。手で決めた基準か、睡眠モードによる固定なので、取り直さない。
+        # 先に固定されていた。手での固定か、睡眠モードによる固定なので、取り直さない。
         @lie_pending = false
         return
       end
@@ -486,8 +494,19 @@ module Anchor
     end
 
     private def report(outcome : Outcome, reason : Reason, targets : Array(Target)) : Nil
-      Log.info { "#{reason.to_s.downcase}: #{outcome.to_s.underscore}（方式 #{@settings.mode.to_s.downcase}、対象 #{describe(targets)}）" }
-      @on_event.call(Event.new(outcome, reason, @settings.mode, targets))
+      saved = outcome.anchored? && !@reference.nil?
+      Log.info do
+        basis = outcome.anchored? ? "、基準 #{describe_reference}" : ""
+        "#{reason.to_s.downcase}: #{outcome.to_s.underscore}（方式 #{@settings.mode.to_s.downcase}、対象 #{describe(targets)}#{basis}）"
+      end
+      @on_event.call(Event.new(outcome, reason, @settings.mode, targets, saved))
+    end
+
+    # 直近の固定の基準を、ログへ書く形にする。体が思わぬ向きへ回ったときに、どの向きへ固定したのかを後から読める。
+    private def describe_reference : String
+      reference = @reference
+      return "今の姿勢" unless reference
+      "固定方向 #{(reference * 180.0 / Math::PI).round(1)} 度"
     end
 
     private def describe(targets : Array(Target)) : String

@@ -13,5 +13,12 @@ module Input
 
     # その手のコントローラーを 1 回だけ短く震わせる。
     abstract def pulse(hand : Hand) : Nil
+
+    # その手のコントローラーからスタンディング空間への変換（3 行 4 列、行優先）。
+    # コントローラーが無いか、追跡できていなければ nil を返す。
+    abstract def pose(hand : Hand) : StaticArray(Float32, 12)?
+
+    # SteamVR のダッシュボードが開いているか。開いている間、コントローラーは画面を指すのに使われている。
+    abstract def dashboard_open? : Bool
   end
 end

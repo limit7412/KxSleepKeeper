@@ -5,7 +5,8 @@ module Dashboard
   # 足の固定方向を決めている間の、まだ保存していない向きを持つ。
   #
   # 向きは度で持つ。スタンディング空間の +Z を 0、+X の側を正とし、-180 より大きく 180 以下に収める。
-  # 押すたびに保存はしない。寝た姿勢で矢印を見ながら何度か動かし、合ったところで保存する。
+  # 向きは、コントローラーで指すか、画面のボタンで動かす。
+  # 動かすたびに保存はしない。寝た姿勢で矢印を見ながら何度か動かし、合ったところで保存する。
   class Aim
     # 左右のボタン 1 回で回す角度（度）。
     STEP = 5.0
@@ -32,6 +33,12 @@ module Dashboard
     # direction の向きへ 1 刻み回す。-1 で負の側、1 で正の側へ回す。
     def turn(direction : Int32) : Nil
       @pending = Aim.wrap(degrees + STEP * direction)
+    end
+
+    # コントローラーで指した向き（度）へ合わせる。1 度の刻みへ丸める。
+    def point(degrees : Float64) : Nil
+      return unless degrees.finite?
+      @pending = Aim.wrap(degrees.round)
     end
 
     # 今の体の向き（頭から足、足が無ければ頭から腰）へ合わせる。向きを読めなければ偽を返す。

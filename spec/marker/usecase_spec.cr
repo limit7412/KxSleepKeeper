@@ -207,9 +207,12 @@ describe "Marker::Usecase の、向きを決めている間の矢印" do
 
     usecase.preview(0.0, [1], [2, 3], start + 10.milliseconds)
     repository.shown.size.should eq 1
+    # 向きが変わっても、置き直す間隔までは待つ。コントローラーで動かしている間は毎拍変わる。
     usecase.preview(0.1, [1], [2, 3], start + 20.milliseconds)
+    repository.shown.size.should eq 1
+    usecase.preview(0.1, [1], [2, 3], start + Marker::Usecase::TURN_INTERVAL)
     repository.shown.size.should eq 2
-    usecase.preview(0.1, [1], [2, 3], start + 20.milliseconds + Marker::Usecase::FOLLOW_INTERVAL)
+    usecase.preview(0.1, [1], [2, 3], start + Marker::Usecase::TURN_INTERVAL + Marker::Usecase::FOLLOW_INTERVAL)
     repository.shown.size.should eq 3
 
     usecase.step(start + 1.hour)

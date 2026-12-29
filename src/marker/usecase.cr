@@ -27,6 +27,9 @@ module Marker
     # 出している間に、置き場所を取り直す間隔。
     FOLLOW_INTERVAL = 100.milliseconds
 
+    # 決めようとしている向きが変わったときに、置き直すまでに空ける間隔。
+    TURN_INTERVAL = 30.milliseconds
+
     def initialize(@repository : Repository)
       @until = nil.as(Time::Instant?)
       @hips = [] of Int32
@@ -35,6 +38,7 @@ module Marker
       # 向きを決めている間の矢印を出しているか。出している間は、時間で消さない。
       @previewing = false
       @preview_heading = nil.as(Float64?)
+      @next_turn = nil.as(Time::Instant?)
     end
 
     def visible? : Bool
@@ -51,8 +55,13 @@ module Marker
     # 矢印は腰から伸ばす。寝た姿勢のまま、矢印が体に沿うかを見て合わせるためである。
     # 体は動くので、向きが変わらなくても間隔を空けて置き直す。出せたかを返す。
     def preview(heading : Float64, hips : Array(Int32), feet : Array(Int32), now : Time::Instant = Time.instant) : Bool
-      next_follow = @next_follow
-      return true if @previewing && heading == @preview_heading && next_follow && now < next_follow
+      if @previewing
+        # 向きがコントローラーで動かされている間も、置き直す回数は抑える。
+        next_turn = @next_turn
+        return true if next_turn && now < next_turn
+        next_follow = @next_follow
+        return true if heading == @preview_heading && next_follow && now < next_follow
+      end
 
       placement = Usecase.place_along(@repository.body(hips, feet), heading)
       # 置けない間は、前の置き場所のままにする。
@@ -64,6 +73,7 @@ module Marker
       @previewing = true
       @preview_heading = heading
       @next_follow = now + FOLLOW_INTERVAL
+      @next_turn = now + TURN_INTERVAL
       true
     end
 

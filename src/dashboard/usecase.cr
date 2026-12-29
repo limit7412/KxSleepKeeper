@@ -89,8 +89,8 @@ module Dashboard
 
     # 足の固定方向を決める画面を、利用者が見ているか。
     #
-    # 見ている間だけ、決めようとしている向きの矢印を VR 空間へ出す。
-    # ダッシュボードを閉じたら矢印も消す。閉じたあとまで足元に残る理由が無い。
+    # 見ている間は、決めようとしている向きの矢印を VR 空間へ出す。
+    # コントローラーで向きを決めている間を除き、ダッシュボードを閉じたら矢印も消す。
     def aiming? : Bool
       @page.direction? && @overlay_tab.visible?
     end
@@ -165,6 +165,8 @@ module Dashboard
         # 保存していない向きは捨てる。次に開くと、保存してある向きから始まる。
         @page = Page::Status
         @scroll = 0
+        # 閉じたことは外へも伝える。コントローラーで向きを決めている最中なら、そこでやめる。
+        @press.call(action)
       when View::ACTION_OPEN_DRIVER
         @page = Page::Driver
         @scroll = 0

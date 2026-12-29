@@ -527,8 +527,8 @@ describe Anchor::Usecase do
       usecase.anchored?.should be_false
     end
 
-    it "先に手で固定していたら、基準を取り直さない" do
-      usecase, driver, directory, events = build
+    it "先に手で固定していたら、固定し直さない" do
+      usecase, _, directory, events = build
       usecase.settings = auto
       directory.current = FakeDirectory::LYING
       usecase.anchor
@@ -536,7 +536,6 @@ describe Anchor::Usecase do
       usecase.step(start)
       usecase.step(start + 11.seconds)
 
-      driver.reference.should be_nil
       events.size.should eq 1
     end
 
@@ -595,11 +594,39 @@ describe Anchor::Usecase do
     driver.reference.not_nil!.should be_close(-1.0_f32, 1e-6)
   end
 
-  it "手で固定するときは、固定方向を使わず、今の姿勢を基準にする" do
-    usecase, driver, _, _ = build
+  it "手で固定するときも、固定方向を基準にする" do
+    usecase, driver, _, events = build
     usecase.settings = Anchor::Settings.new(direction: -1.0)
     usecase.anchor
 
+    driver.reference.not_nil!.should be_close(-1.0_f32, 1e-6)
+    events.last.saved.should be_true
+  end
+
+  it "固定している間に手で固定し直すと、固定方向へ基準を取り直す" do
+    usecase, driver, _, _ = build
+    usecase.anchor
     driver.reference.should be_nil
+
+    usecase.settings = Anchor::Settings.new(direction: 0.5)
+    usecase.anchor
+    driver.reference.not_nil!.should be_close(0.5_f32, 1e-6)
+  end
+
+  it "固定方向を決めていなければ、手での固定は今の姿勢を基準にする" do
+    usecase, driver, _, events = build
+    usecase.anchor
+
+    driver.reference.should be_nil
+    events.last.saved.should be_false
+  end
+
+  it "姿勢をそのまま保つ方式では、手で固定しても固定方向を使わない" do
+    usecase, driver, _, events = build
+    usecase.settings = Anchor::Settings.new(mode: Anchor::Mode::Freeze, direction: -1.0)
+    usecase.anchor
+
+    driver.reference.should be_nil
+    events.last.saved.should be_false
   end
 end

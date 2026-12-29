@@ -111,6 +111,10 @@ module Dashboard
     tone : Tone,
     dirty : Bool,
     can_fit : Bool,
+    # コントローラーで向きを決めている最中か。
+    steering : Bool = false,
+    steer_label : String = "",
+    note : String = "",
     hips : {Float64, Float64}? = nil,
     feet : {Float64, Float64}? = nil
 
