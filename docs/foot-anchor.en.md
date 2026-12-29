@@ -98,15 +98,15 @@ The saved direction is also not used while `anchor.mode` is `"freeze"`. The auto
 
 ## Locking automatically when lying down
 
-Turning "Auto anchor" on in the band locks after you have been lying down for 10 seconds and releases 3 seconds after you sit up.
+Turning "Auto anchor" on in the band locks after you have been lying down for 30 seconds and releases 10 seconds after you sit up.
 You can leave it on, so nothing has to be done each night. It is off by default.
 
 Lying down is decided from the positions of the head and hips.
-You count as lying down when the line from head to hips tilts 60 degrees or more from vertical and the two are at least 40 cm apart horizontally.
+You count as lying down when the line from head to hips tilts 55 degrees or more from vertical and the two are at least 40 cm apart horizontally.
 You count as up again when the tilt returns to 40 degrees or less. In between, the previous decision is kept.
 Height is not used, so the decision does not change when the play space height is off.
 
-While it is on, lying down for 10 seconds locks even if you do not intend to sleep.
+While it is on, lying down for 30 seconds locks even if you do not intend to sleep.
 If you want to move your legs while lying down to talk or watch something, turn it off or release with the long press.
 After a manual release, it does not lock again automatically until you sit up and lie down again.
 
@@ -120,7 +120,7 @@ These angles and times are provisional values chosen without recordings from rea
 | `anchor.mode` | `"direction"` | `"direction"` restores only the direction and keeps foot motion. `"freeze"` holds the hips and feet at the pose they had when locked |
 | `anchor.follow_sleep` | `true` | Lock when OyasumiVR enters sleep mode and release when it leaves. Only acts when `sleep.oyasumivr.enabled` is true |
 | `anchor.auto_lie` | `false` | Lock after you stay lying down, and release when you sit up |
-| `anchor.lie_seconds` | `10.0` | Seconds lying down before locking. 1 to 120 |
+| `anchor.lie_seconds` | `30.0` | Seconds lying down before locking. 1 to 120 |
 | `anchor.direction_deg` | none | Reference direction (degrees) for automatic locking. Written by "Set direction" in the dashboard. -180 to 180 |
 | `anchor.tracking_system` | `"standable"` | Tracking system name of the trackers to act on |
 | `anchor.marker_seconds` | `5.0` | How long the arrow stays. `0` disables it |

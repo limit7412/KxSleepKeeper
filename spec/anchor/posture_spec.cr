@@ -21,6 +21,12 @@ describe Anchor::Posture do
       Anchor::Posture.classify(LYING).should eq Anchor::Pose::Lying
     end
 
+    # 寝た姿勢の傾きは、記録では 77 度から 81 度だった。枕などで上体が上がった形も、寝ていると見る。
+    it "傾きが 55 度を越えれば寝ていると見る" do
+      propped = body({0.0, 0.9, 0.0}, {0.0, 0.5, 0.62})
+      Anchor::Posture.classify(propped).should eq Anchor::Pose::Lying
+    end
+
     it "高さには依らない" do
       lifted = body({0.0, 3.5, 0.0}, {0.0, 3.45, 0.7})
       Anchor::Posture.classify(lifted).should eq Anchor::Pose::Lying
@@ -63,7 +69,7 @@ describe Anchor::Posture do
 
       # 起き上がれば、途切れた後でも起きたと確定する。
       posture.step(STANDING, 10.seconds, start + 31.seconds)
-      posture.step(STANDING, 10.seconds, start + 34.seconds).should eq Anchor::Pose::Upright
+      posture.step(STANDING, 10.seconds, start + 31.seconds + Anchor::Posture::RISE_AFTER).should eq Anchor::Pose::Upright
     end
 
     it "横になった形が見えている間に settle を呼ぶと、知らせずに寝たと確定する" do
@@ -78,7 +84,7 @@ describe Anchor::Posture do
       posture.pose.should eq Anchor::Pose::Lying
       posture.step(LYING, 10.seconds, start + 20.seconds).should be_nil
       posture.step(STANDING, 10.seconds, start + 21.seconds)
-      posture.step(STANDING, 10.seconds, start + 24.seconds).should eq Anchor::Pose::Upright
+      posture.step(STANDING, 10.seconds, start + 21.seconds + Anchor::Posture::RISE_AFTER).should eq Anchor::Pose::Upright
     end
 
     it "途中で起き上がったら、数え直す" do

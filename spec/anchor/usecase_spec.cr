@@ -422,10 +422,10 @@ describe Anchor::Usecase do
 
       directory.current = FakeDirectory::STANDING
       usecase.step(start + 31.seconds)
-      usecase.step(start + 35.seconds)
+      usecase.step(start + 42.seconds)
       directory.current = FakeDirectory::LYING
-      usecase.step(start + 36.seconds)
-      usecase.step(start + 47.seconds)
+      usecase.step(start + 43.seconds)
+      usecase.step(start + 54.seconds)
       usecase.anchored?.should be_true
       events.last.reason.should eq Anchor::Reason::Posture
     end
@@ -462,7 +462,7 @@ describe Anchor::Usecase do
       directory.current = FakeDirectory::LYING
       start = Time.instant
       usecase.step(start)
-      usecase.step(start + 11.seconds)
+      usecase.step(start + 31.seconds)
 
       usecase.anchored?.should be_true
       driver.reference.should be_nil
@@ -492,9 +492,9 @@ describe Anchor::Usecase do
 
       directory.current = FakeDirectory::STANDING
       usecase.step(start + 12.seconds)
-      usecase.step(start + 13.seconds)
+      usecase.step(start + 20.seconds)
       usecase.anchored?.should be_true
-      usecase.step(start + 16.seconds)
+      usecase.step(start + 23.seconds)
       usecase.anchored?.should be_false
       events.last.outcome.should eq Anchor::Outcome::Released
       events.last.reason.should eq Anchor::Reason::Posture
@@ -507,7 +507,7 @@ describe Anchor::Usecase do
       usecase.settings = auto
       start = Time.instant
       usecase.step(start)
-      usecase.step(start + 5.seconds)
+      usecase.step(start + 12.seconds)
 
       usecase.pose.should eq Anchor::Pose::Upright
       usecase.anchored?.should be_true
