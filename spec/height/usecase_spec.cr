@@ -507,6 +507,44 @@ describe Height::Usecase do
       driver.outcomes.should eq [Height::Outcome::Unchanged]
     end
 
+    it "失っていた拍がちょうど 1 秒に達して戻ったロストも、回数に数える" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(1.second)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.usecase.lost_count.should eq 1
+    end
+
+    # ロストの直前に変わった基準位置と同じく、続くロストによる変化として扱う。
+    it "短いロストの間に変わった高さは、1 秒以内に長いロストが続けば戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(300.milliseconds, shift: 0.42)
+      driver.run(300.milliseconds)
+      driver.lose_for(4.seconds)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "短いロストの間に変わった高さは、長いロストが続かなければ受け入れる" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(300.milliseconds, shift: 0.42)
+      driver.run(3.seconds)
+      driver.lose_for(4.seconds)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
     # 短いロストで窓を捨てると、続くロストで元の高さを決められない。
     it "短いロストの直後に長く失っても、短いロストの前の高さへ戻す" do
       driver = Driver.new

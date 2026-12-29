@@ -375,9 +375,15 @@ module Height
       lost_at = @lost_at
       return if lost_at && now - lost_at < MIN_LOST
 
+      count_loss
+      Log.info { "HMD がトラッキングを失った (tracking result #{sample.tracking_result})" }
+    end
+
+    private def count_loss : Nil
+      return if @counted || @relost
+
       @counted = true
       @lost_count += 1
-      Log.info { "HMD がトラッキングを失った (tracking result #{sample.tracking_result})" }
     end
 
     private def recover(now : Time::Instant, sample : HmdSample) : Nil
@@ -387,6 +393,8 @@ module Height
         return
       end
 
+      # ちょうど MIN_LOST で戻ったロストは、失っている間の拍では数えていない。
+      count_loss
       # 手動で戻すときの戻し先は、判定するロストの前の高さにする。
       @last_baseline_height = @baseline.try(&.y) || @last_baseline_height
       wait_for_settle(now)
@@ -395,8 +403,10 @@ module Height
 
     # MIN_LOST に満たないロストから戻った。判定せず、位置を溜める段階へ戻る。
     #
-    # 間に基準位置が変わっていても受け入れる。ただし、変わったことはログへ残す。
-    # 短いロストで高さが変わる環境があれば、この行でそれが分かる。
+    # 短いロストは、トラッキングできていた間と同じに扱う。間に基準位置が変わっていても、ここでは戻さない。
+    # 窓には変わる前の値が残るので、1 秒以内に長いロストが続けば、その判定で戻す対象になる。
+    # ロストの直前に変わった基準位置を、そのロストによる変化として扱うのと同じ規則である。
+    # 変わったことはログへ残す。短いロストで高さが変わる環境があれば、この行でそれが分かる。
     private def resume(now : Time::Instant, sample : HmdSample) : Nil
       before = @zero_window.last?.try(&.pose)
       @phase = Phase::Tracking
@@ -411,7 +421,7 @@ module Height
       return if delta.abs < @settings.min_correction
       Log.info do
         "#{MIN_LOST.total_seconds} 秒に満たないロストの間に、基準位置による高さが #{signed(delta)} m 変わった。" \
-        "短いロストは判定しないため、戻さない"
+        "短いロストは判定しない"
       end
     end
 
