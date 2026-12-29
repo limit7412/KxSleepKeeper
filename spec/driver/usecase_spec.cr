@@ -1,5 +1,6 @@
 require "../spec_helper"
 require "file_utils"
+require "log/spec"
 require "../../src/driver/usecase"
 
 # 登録を配列で持つだけの Registry。
@@ -292,6 +293,63 @@ describe Driver::Usecase do
 
         driver.remove(loaded: false).should eq Driver::Outcome::RegisterFailed
         Dir.exists?(File.join(root, "1.2.3", "kxsleepkeeper")).should be_true
+      end
+    end
+  end
+
+  describe "片付け" do
+    it "消せなかったフォルダを、消したと記録しない" do
+      with_root do |root|
+        registry = FakeRegistry.new
+        usecase(root, registry, version: "1.0.0").install(loaded: false)
+        # SteamVR が DLL を読み込んでいて、消せない状況を真似る。
+        locked = ->(path : String) { raise File::AccessDeniedError.new("Access denied", file: path) }
+        driver = Driver::Usecase.new(FakeBundle.new(bundled), registry, root, "1.1.0", locked)
+        driver.refresh(loaded: true)
+
+        Log.capture("driver") do |logs|
+          driver.clean
+          logs.check(:info, /消せなかった.*1\.0\.0/)
+          logs.empty
+        end
+        Dir.exists?(File.join(root, "1.0.0")).should be_true
+      end
+    end
+
+    it "消せなかったフォルダを、次の機会に消す" do
+      with_root do |root|
+        registry = FakeRegistry.new
+        usecase(root, registry, version: "1.0.0").install(loaded: false)
+        locked = ->(path : String) { raise File::AccessDeniedError.new("Access denied", file: path) }
+        Driver::Usecase.new(FakeBundle.new(bundled), registry, root, "1.1.0", locked).tap do |driver|
+          driver.refresh(loaded: true)
+          driver.clean
+        end
+
+        # 次の起動では、SteamVR は新しい版を読み込んでいて、前の版は消せる。
+        driver = usecase(root, registry, version: "1.1.0")
+        driver.refresh(loaded: true).should be_nil
+        Log.capture("driver") do |logs|
+          driver.clean
+          logs.check(:info, /消した.*1\.0\.0/)
+        end
+        Dir.exists?(File.join(root, "1.0.0")).should be_false
+        Dir.exists?(File.join(root, "1.1.0", "kxsleepkeeper")).should be_true
+      end
+    end
+
+    it "投げずに戻っても、フォルダが残っていれば消したと記録しない" do
+      with_root do |root|
+        registry = FakeRegistry.new
+        usecase(root, registry, version: "1.0.0").install(loaded: false)
+        driver = Driver::Usecase.new(FakeBundle.new(bundled), registry, root, "1.1.0", ->(_path : String) { })
+        driver.refresh(loaded: true)
+
+        Log.capture("driver") do |logs|
+          driver.clean
+          logs.check(:info, /消せなかった.*1\.0\.0/)
+          logs.empty
+        end
       end
     end
   end

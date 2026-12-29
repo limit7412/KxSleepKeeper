@@ -34,7 +34,15 @@ module Driver
     # SteamVR が、フォルダをドライバとして読むのに要るファイル。欠けていれば、登録があっても読み込まれない。
     REQUIRED_FILES = ["driver.vrdrivermanifest", "bin/win64/driver_#{NAME}.dll"]
 
-    def initialize(@bundle : Bundle, @registry : Registry, @root : String, @version : String)
+    # delete は、フォルダを中身ごと消す手続きである。消せなければ File::Error か IO::Error を投げる。
+    # 既定は FileUtils.rm_r である。FileUtils.rm_rf は失敗を黙って捨てるので、消せたかを確かめられない。
+    def initialize(
+      @bundle : Bundle,
+      @registry : Registry,
+      @root : String,
+      @version : String,
+      @delete : String -> Nil = ->(path : String) { FileUtils.rm_r(path) },
+    )
       @restart_pending = false
     end
 
@@ -125,7 +133,8 @@ module Driver
     # 登録していない版のフォルダを消す。消せなくても投げない。
     #
     # 消すのは root の直下にある版のフォルダだけである。登録中のフォルダは残す。
-    # 読み込まれている最中の DLL を持つフォルダは消せずに残るが、次の機会にまた試す。
+    # SteamVR が読み込んでいる最中の DLL は消せない。そのフォルダは残り、次の起動でまた試す。
+    # 付け替えた直後は、動いている SteamVR が前の版の DLL を読み込んだままなので、必ずこの場合になる。
     def clean : Nil
       return unless Dir.exists?(@root)
       # 登録を読めない間は消さない。読めないだけで、登録中のフォルダかもしれない。
@@ -138,10 +147,16 @@ module Driver
         next if keep.includes?(normalize(directory))
 
         begin
-          FileUtils.rm_rf(directory)
-          Log.info { "使っていないドライバのフォルダを消した: #{directory}" }
+          @delete.call(directory)
         rescue exception : IO::Error | File::Error
+          Log.info { "使っていないドライバのフォルダを消せなかった（次の起動でまた試す）: #{directory}（#{exception.message}）" }
+          next
+        end
+        # 投げずに戻っても、残っていれば消せていない。
+        if Dir.exists?(directory)
           Log.info { "使っていないドライバのフォルダを消せなかった（次の起動でまた試す）: #{directory}" }
+        else
+          Log.info { "使っていないドライバのフォルダを消した: #{directory}" }
         end
       end
     rescue exception : IO::Error | File::Error
