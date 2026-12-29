@@ -479,6 +479,8 @@ module Dashboard
                             {t("dashboard.record.lost"), Tone::Muted, t("dashboard.record.unchanged", vars)}
                           in .observed?
                             {t("dashboard.record.observed"), Tone::Accent, t("dashboard.record.observed_text", vars)}
+                          in .moved?
+                            {t("dashboard.record.skipped"), Tone::Muted, t("dashboard.record.moved", vars)}
                           in .corrected?
                             {t("dashboard.record.corrected"), Tone::Ok, t("dashboard.record.corrected_text", vars)}
                           in .not_sleeping?

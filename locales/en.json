@@ -98,6 +98,7 @@
   "dashboard.record.failed": "Failed",
   "dashboard.record.unchanged": "Lost for {seconds} s. Height difference {delta} m is below the minimum",
   "dashboard.record.observed_text": "Lost for {seconds} s. Height difference {delta} m (record only)",
+  "dashboard.record.moved": "Lost for {seconds} s. Height difference {delta} m (treated as a manual move; not restored)",
   "dashboard.record.corrected_text": "Lost for {seconds} s. Restored a height difference of {delta} m",
   "dashboard.record.not_sleeping": "Lost for {seconds} s. Height difference {delta} m (not restored outside sleep mode)",
   "dashboard.record.out_of_range": "Lost for {seconds} s. Height difference {delta} m exceeds the maximum",

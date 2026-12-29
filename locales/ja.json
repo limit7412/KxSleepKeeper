@@ -98,6 +98,7 @@
   "dashboard.record.failed": "失敗",
   "dashboard.record.unchanged": "{seconds} 秒のロスト。高さの差は {delta} m で、下限に届きません",
   "dashboard.record.observed_text": "{seconds} 秒のロスト。高さの差は {delta} m（記録のみ）",
+  "dashboard.record.moved": "{seconds} 秒のロスト。高さの差は {delta} m（手での移動とみなし、戻しません）",
   "dashboard.record.corrected_text": "{seconds} 秒のロスト。高さの差 {delta} m を戻しました",
   "dashboard.record.not_sleeping": "{seconds} 秒のロスト。高さの差は {delta} m（睡眠モードではないため戻しません）",
   "dashboard.record.out_of_range": "{seconds} 秒のロスト。高さの差 {delta} m は上限を超えています",
