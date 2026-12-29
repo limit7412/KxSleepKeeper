@@ -97,7 +97,7 @@ Set the direction after you are lying the way you sleep.
 4. Hold the trigger and point the controller where your feet should go. While you hold it, the arrow turns to where the controller points. When you let go, the arrow stays there
 5. When the arrow looks right, do the same long press as for locking (both A buttons for 2 seconds by default). This saves the direction and locks to it
 
-Either hand's trigger works. The arrow does not move while the controller points nearly straight up or down.
+Either hand's trigger works. If the long press button is set to the trigger, hold the grip instead of the trigger. The arrow does not move while the controller points nearly straight up or down.
 Two minutes after the last trigger pull, the operation ends without saving and the controllers vibrate twice.
 If the long press is turned off, open the dashboard again and press "Save".
 

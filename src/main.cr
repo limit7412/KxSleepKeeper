@@ -312,6 +312,7 @@ module KxSleepKeeper
       @anchor.settings = anchor_settings(root.anchor)
       @marker_duration = root.anchor.marker_seconds.seconds
       @long_press.settings = long_press_settings(root.input.long_press)
+      @steer.button = Input::Steer.button_for(@long_press.settings)
       @haptics.enabled = root.input.long_press.haptics
       sync_dashboard(root)
       @xsoverlay.configure(root.xsoverlay.enabled, root.xsoverlay.port)
@@ -1460,7 +1461,8 @@ module KxSleepKeeper
       return nil unless @anchor.settings.enabled
       return nil if @config_handed_over
 
-      Dashboard::AimState.new(@aim.degrees, @aim.dirty?, @aim.can_fit?, @aim.body, @steer.active?)
+      Dashboard::AimState.new(@aim.degrees, @aim.dirty?, @aim.can_fit?, @aim.body, @steer.active?,
+        grip: @steer.button != Input::Steer::BUTTON)
     end
 
     private def anchor_state : Dashboard::AnchorState?

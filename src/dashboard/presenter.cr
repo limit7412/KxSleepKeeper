@@ -112,7 +112,9 @@ module Dashboard
     can_fit : Bool,
     body : Anchor::Body,
     # コントローラーで向きを決めている最中か。
-    steering : Bool = false
+    steering : Bool = false,
+    # 向きを動かすボタンが、トリガーではなくグリップか。長押しのボタンがトリガーのときに真になる。
+    grip : Bool = false
 
   # 状態を、画面へ出す内容へ直す。
   #
@@ -374,6 +376,7 @@ module Dashboard
         dirty: state.dirty,
         can_fit: state.can_fit,
         steering: state.steering,
+        note: t(state.grip ? "dashboard.aim.note_grip" : "dashboard.aim.note"),
         steer_label: t(state.steering ? "dashboard.aim.steer_stop" : "dashboard.aim.steer_start"),
         hips: Presenter.relative(head, state.body.hips),
         feet: Presenter.relative(head, state.body.feet),

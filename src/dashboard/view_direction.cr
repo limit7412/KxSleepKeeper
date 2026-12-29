@@ -103,7 +103,7 @@ module Dashboard
       aim_button(canvas, hits, left + half + BUTTON_GAP, y, half, t("dashboard.aim.right"), Presenter::ACTION_AIM_RIGHT)
 
       bottom = HEIGHT - MARGIN - AIM_BUTTON_H
-      aim_note(canvas, t("dashboard.aim.note"), left, y + AIM_BUTTON_H + AIM_ROW_GAP, width, bottom - AIM_ROW_GAP)
+      aim_note(canvas, aim.note, left, y + AIM_BUTTON_H + AIM_ROW_GAP, width, bottom - AIM_ROW_GAP)
 
       aim_button(canvas, hits, left, bottom, half, t("dashboard.aim.reset"), Presenter::ACTION_AIM_RESET, enabled: aim.dirty)
       aim_button(

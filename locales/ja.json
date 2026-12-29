@@ -386,5 +386,6 @@
   "dashboard.aim.steer_start": "コントローラーで向ける",
   "dashboard.aim.steer_stop": "コントローラーで向けるのをやめる",
   "dashboard.aim.steering": "ダッシュボードを閉じて向けてください",
-  "dashboard.aim.steer_expired": "操作が無かったため、固定方向の設定をやめました"
+  "dashboard.aim.steer_expired": "操作が無かったため、固定方向の設定をやめました",
+  "dashboard.aim.note_grip": "「コントローラーで向ける」を押してダッシュボードを閉じ、グリップを握っている間、コントローラーを足を向けたい方へ向けます。足元の矢印が合ったら、固定と同じ長押しで保存して固定します。"
 }

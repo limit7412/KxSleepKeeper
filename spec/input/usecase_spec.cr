@@ -264,4 +264,22 @@ describe Input::Steer do
     steer.active?.should be_false
     steer.expired?(start + 300.seconds).should be_false
   end
+
+  it "長押しのボタンがトリガーのときは、グリップで向きを動かす" do
+    Input::Steer.button_for(Input::Settings.new).should eq 33
+    Input::Steer.button_for(Input::Settings.new(button: 33)).should eq 2
+    # 長押しを切にしていれば、重ならない。
+    Input::Steer.button_for(Input::Settings.new(enabled: false, button: 33)).should eq 33
+
+    controllers = FakeControllers.new
+    controllers.right_pose = pointing(1.0)
+    steer = Input::Steer.new(controllers)
+    steer.button = 2
+    steer.start
+
+    controllers.right = TRIGGER
+    steer.step.should be_nil
+    controllers.right = 1_u64 << 2
+    steer.step.not_nil!.should be_close(1.0, 1e-6)
+  end
 end

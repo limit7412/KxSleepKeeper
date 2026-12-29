@@ -88,6 +88,17 @@ module Input
 
     # 引いている間だけ向きを動かすボタン（EVRButtonId）。トリガーである。
     BUTTON = 33
+    # 長押しのボタンがトリガーのときに、代わりに使うボタン。グリップである。
+    # 同じボタンで向きを動かすと、動かしている間に長押しが成立し、合わせている途中の向きが保存される。
+    FALLBACK_BUTTON = 2
+
+    # 向きを動かすのに使うボタン。
+    property button : Int32 = BUTTON
+
+    # 長押しのボタンと重ならないボタンを選ぶ。
+    def self.button_for(long_press : Settings) : Int32
+      long_press.enabled && long_press.button == BUTTON ? FALLBACK_BUTTON : BUTTON
+    end
 
     # 最後にトリガーを引いてからこの長さが過ぎたら、やめたものとして扱う。
     # 決めずに眠ってしまっても、足元の矢印が朝まで残らない。
@@ -160,7 +171,7 @@ module Input
     end
 
     private def held_hand : Hand?
-      mask = 1_u64 << BUTTON
+      mask = 1_u64 << @button
       held = [Hand::Left, Hand::Right].select do |hand|
         buttons = @repository.buttons(hand)
         !buttons.nil? && buttons & mask != 0

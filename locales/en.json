@@ -386,5 +386,6 @@
   "dashboard.aim.steer_start": "Point with controller",
   "dashboard.aim.steer_stop": "Stop pointing with controller",
   "dashboard.aim.steering": "Close the dashboard and point",
-  "dashboard.aim.steer_expired": "Stopped setting the direction because there was no input"
+  "dashboard.aim.steer_expired": "Stopped setting the direction because there was no input",
+  "dashboard.aim.note_grip": "Press \"Point with controller\", close the dashboard, then hold the grip and point the controller where your feet should go. When the arrow at your feet looks right, use the same long press as anchoring to save and anchor."
 }
