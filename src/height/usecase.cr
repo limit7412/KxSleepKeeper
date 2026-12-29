@@ -83,6 +83,12 @@ module Height
     # 記録にある手での移動は、短いものでも 0.3 秒かかっていた。読む間隔が 100 ms なら 2 拍以上にまたがる。
     GRADUAL_STEPS = 2
 
+    # 基準位置を続けて読めたと見なす間隔の上限。
+    #
+    # 読めなかった拍や短いロストを挟むと、その間に何拍かけて動いたのかが分からない。
+    # これより間が空いた 2 点の差は、続けて動いた拍に数えない。読む間隔の 100 ms より長くしてある。
+    MOTION_MAX_INTERVAL = 250.milliseconds
+
     # 手動で戻すときに、変わっていないと見なす差。
     MANUAL_EPSILON = 0.005
 
@@ -119,20 +125,25 @@ module Height
       getter? gradual : Bool = false
 
       def initialize
-        @previous = nil.as(ZeroPose?)
+        @previous = nil.as(ZeroSample?)
         @run = 0
       end
 
-      def feed(pose : ZeroPose) : Nil
-        if previous = @previous
-          if Motion.moved?(pose, previous)
-            @run += 1
-            @gradual = true if @run >= GRADUAL_STEPS
-          else
-            @run = 0
-          end
+      def feed(sample : ZeroSample) : Nil
+        previous = @previous
+        @previous = sample
+        # 間が空いた 2 点は比べない。その間は読めておらず、何拍で動いたのかが分からない。
+        unless previous && sample.at - previous.at <= MOTION_MAX_INTERVAL
+          @run = 0
+          return
         end
-        @previous = pose
+
+        if Motion.moved?(sample.pose, previous.pose)
+          @run += 1
+          @gradual = true if @run >= GRADUAL_STEPS
+        else
+          @run = 0
+        end
       end
 
       # 読めない間を挟む。その前後の差は、何拍で動いたのかが分からないので数えない。
@@ -151,9 +162,9 @@ module Height
       end
 
       # 並べた基準位置の中に、滑らかな動きがあるか。
-      def self.gradual?(poses : Array(ZeroPose)) : Bool
+      def self.gradual?(samples : Array(ZeroSample)) : Bool
         motion = new
-        poses.each { |pose| motion.feed(pose) }
+        samples.each { |sample| motion.feed(sample) }
         motion.gradual?
       end
     end
@@ -341,12 +352,13 @@ module Height
     # 窓は消さない。ロストが MIN_LOST に満たなければ、同じ窓へ続けて溜める。
     private def lose(now : Time::Instant, sample : HmdSample) : Nil
       cutoff = now - MARGIN
-      baseline = @zero_baseline = zero_pose_before(cutoff)
+      before = zero_sample_before(cutoff)
+      @zero_baseline = before.try(&.pose)
       @baseline = position_between(now - WINDOW, cutoff)
       # ロスト前の値に選んだ基準位置から後に、滑らかな動きがあったかを見る。
       # 利用者がプレイスペースを動かしている最中に失った場合、復帰後に見つかる差はその操作の続きである。
-      tail = @zero_window.select { |entry| entry.at > cutoff }.map(&.pose)
-      tail.unshift(baseline) if baseline
+      tail = @zero_window.select { |entry| entry.at > cutoff }
+      tail.unshift(before) if before
       @moved_before = Motion.gradual?(tail)
       @motion.clear
       @lost_at = now
@@ -378,7 +390,7 @@ module Height
       # 手動で戻すときの戻し先は、判定するロストの前の高さにする。
       @last_baseline_height = @baseline.try(&.y) || @last_baseline_height
       wait_for_settle(now)
-      feed(push(now, sample))
+      feed(now, push(now, sample))
     end
 
     # MIN_LOST に満たないロストから戻った。判定せず、位置を溜める段階へ戻る。
@@ -416,8 +428,10 @@ module Height
     end
 
     # 復帰してからの基準位置の動きへ 1 拍ぶんを足す。
-    private def feed(pose : ZeroPose?) : Nil
-      @motion.feed(pose) if pose
+    #
+    # 読めなかった拍では何も足さない。次に読めた値とは間が空くので、その差は続けて動いた拍に数えない。
+    private def feed(now : Time::Instant, pose : ZeroPose?) : Nil
+      @motion.feed(ZeroSample.new(now, pose)) if pose
     end
 
     private def wait_for_settle(now : Time::Instant) : Nil
@@ -428,7 +442,7 @@ module Height
     end
 
     private def settle(now : Time::Instant, sample : HmdSample) : Nil
-      feed(push(now, sample))
+      feed(now, push(now, sample))
       recovered_at = @recovered_at
       return if recovered_at && now - recovered_at < @settings.settle
 
@@ -564,9 +578,9 @@ module Height
     #
     # 溜め始めた直後で、その時刻より前の値が無ければ、最も古い値を返す。
     # 自分で書き直した直後がこれにあたり、窓には書き直した後の値しか無い。
-    private def zero_pose_before(cutoff : Time::Instant) : ZeroPose?
+    private def zero_sample_before(cutoff : Time::Instant) : ZeroSample?
       older = @zero_window.select { |entry| entry.at <= cutoff }
-      (older.last? || @zero_window.first?).try(&.pose)
+      older.last? || @zero_window.first?
     end
 
     # ロスト前と比べた HMD の高さの差。どちらかを測れていなければ nil を返す。

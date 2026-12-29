@@ -393,6 +393,25 @@ describe Height::Usecase do
       driver.seen_height.should be_close(1.0, 1e-4)
     end
 
+    # 読めなかった拍の間に何拍かけて動いたのかは分からない。
+    it "基準位置を読めなかった拍を挟んだ 2 回の変化は、滑らかな動きに数えない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(1.second)
+      driver.repository.floor -= 0.2
+      driver.run(100.milliseconds)
+      driver.repository.unreadable = true
+      driver.run(300.milliseconds)
+      driver.repository.unreadable = false
+      driver.repository.floor -= 0.2
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.4, 1e-4)
+    end
+
     it "滑らかに動いても、差が下限に届かなければ変わっていないと記録する" do
       driver = Driver.new
       driver.warm_up
