@@ -7,6 +7,7 @@ module Dashboard
   #
   # 帯は状態のページに出し、保存してある向きと「自動で固定」の入と切を見せる。
   # 向きを決めるページは、左に上から見た体の図、右に向きを動かすボタンを置く。
+  # 向きは VR 空間でコントローラーを向けて決めるのを主にし、画面のボタンは微調整に使う。
   #
   # 図は真上から見下ろした向きで描く。画面の右がスタンディング空間の +X、画面の下が +Z である。
   # 向き（度）は +Z を 0、+X の側を正とするので、0 の矢印は下を指し、正の向きは上から見て左回りに進む。
@@ -33,9 +34,9 @@ module Dashboard
     # 目盛りを刻む間隔（度）。
     AIM_TICK = 30
     # 右の欄の部品の高さ。
-    AIM_VALUE_H  = 128.0
-    AIM_BUTTON_H =  60.0
-    AIM_ROW_GAP  =  14.0
+    AIM_VALUE_H  = 120.0
+    AIM_BUTTON_H =  54.0
+    AIM_ROW_GAP  =  12.0
     # 注記の行の高さ。
     AIM_NOTE_LINE_H = 26.0
 
@@ -89,13 +90,17 @@ module Dashboard
       width = WIDTH - MARGIN - left
       aim_value(canvas, aim, left, AIM_TOP, width)
 
+      # いちばん上に、VR 空間で決める操作を置く。画面のボタンは、その後の微調整に使う。
       half = (width - BUTTON_GAP) / 2
       y = AIM_TOP + AIM_VALUE_H + AIM_ROW_GAP
-      aim_button(canvas, hits, left, y, half, t("dashboard.aim.left"), Presenter::ACTION_AIM_LEFT)
-      aim_button(canvas, hits, left + half + BUTTON_GAP, y, half, t("dashboard.aim.right"), Presenter::ACTION_AIM_RIGHT)
+      aim_button(canvas, hits, left, y, width, aim.steer_label, Presenter::ACTION_AIM_STEER, primary: aim.steering)
 
       y += AIM_BUTTON_H + AIM_ROW_GAP
       aim_button(canvas, hits, left, y, width, t("dashboard.aim.fit"), Presenter::ACTION_AIM_FIT, enabled: aim.can_fit)
+
+      y += AIM_BUTTON_H + AIM_ROW_GAP
+      aim_button(canvas, hits, left, y, half, t("dashboard.aim.left"), Presenter::ACTION_AIM_LEFT)
+      aim_button(canvas, hits, left + half + BUTTON_GAP, y, half, t("dashboard.aim.right"), Presenter::ACTION_AIM_RIGHT)
 
       bottom = HEIGHT - MARGIN - AIM_BUTTON_H
       aim_note(canvas, t("dashboard.aim.note"), left, y + AIM_BUTTON_H + AIM_ROW_GAP, width, bottom - AIM_ROW_GAP)
@@ -119,10 +124,10 @@ module Dashboard
     private def aim_value(canvas : Canvas, aim : AimPage, x : Float64, y : Float64, width : Float64) : Nil
       WIDGETS.panel(canvas, x, y, width, AIM_VALUE_H)
       inner = width - 36.0
-      canvas.text(x + 18.0, y + 26.0, fit(canvas, t("dashboard.aim.value_title"), SMALL_SIZE, inner)[0], SMALL_SIZE, MUTED)
-      canvas.text(x + 18.0, y + 66.0, "#{aim.value}°", TITLE_SIZE * 1.4, TEXT, bold: true)
+      canvas.text(x + 18.0, y + 24.0, fit(canvas, t("dashboard.aim.value_title"), SMALL_SIZE, inner)[0], SMALL_SIZE, MUTED)
+      canvas.text(x + 18.0, y + 62.0, "#{aim.value}°", TITLE_SIZE * 1.4, TEXT, bold: true)
       detail, size = fit(canvas, aim.detail, SMALL_SIZE, inner)
-      canvas.text(x + 18.0, y + 106.0, detail, size, color(aim.tone))
+      canvas.text(x + 18.0, y + 100.0, detail, size, color(aim.tone))
     end
 
     # 注記を折り返して並べる。下端を越える行は描かない。

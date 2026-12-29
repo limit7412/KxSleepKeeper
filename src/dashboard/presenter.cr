@@ -110,7 +110,9 @@ module Dashboard
     degrees : Float64,
     dirty : Bool,
     can_fit : Bool,
-    body : Anchor::Body
+    body : Anchor::Body,
+    # コントローラーで向きを決めている最中か。
+    steering : Bool = false
 
   # 状態を、画面へ出す内容へ直す。
   #
@@ -127,6 +129,8 @@ module Dashboard
     ACTION_AIM_FIT   = "aim.fit"
     ACTION_AIM_RESET = "aim.reset"
     ACTION_AIM_SAVE  = "aim.save"
+    # コントローラーで向きを決めるのを、始めるか、やめる。
+    ACTION_AIM_STEER = "aim.steer"
     # ドライバのページの操作。
     ACTION_DRIVER_INSTALL = "driver.install"
     ACTION_DRIVER_REMOVE  = "driver.remove"
@@ -354,7 +358,9 @@ module Dashboard
     private def aim(state : AimState?) : AimPage?
       return nil unless state
 
-      detail, tone = if state.dirty
+      detail, tone = if state.steering
+                       {t("dashboard.aim.steering"), Tone::Warn}
+                     elsif state.dirty
                        {t("dashboard.aim.dirty"), Tone::Warn}
                      else
                        {t("dashboard.aim.saved"), Tone::Ok}
@@ -367,6 +373,8 @@ module Dashboard
         tone: tone,
         dirty: state.dirty,
         can_fit: state.can_fit,
+        steering: state.steering,
+        steer_label: t(state.steering ? "dashboard.aim.steer_stop" : "dashboard.aim.steer_start"),
         hips: Presenter.relative(head, state.body.hips),
         feet: Presenter.relative(head, state.body.feet),
       )

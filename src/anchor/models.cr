@@ -91,7 +91,7 @@ module Anchor
     tracking_system : String = "standable",
     # 横になったら自動で固定し、起き上がったら解除するか。
     auto_lie : Bool = false,
-    # 自動で固定するときに基準にする向き。スタンディング空間で、頭から足を見た水平の向き（ラジアン）である。
+    # 固定するときに基準にする向き。スタンディング空間で、頭から足を見た水平の向き（ラジアン）である。
     # nil なら、固定する時点の姿勢を基準にする。
     direction : Float64? = nil,
     # 横になってから固定するまでに待つ長さ。
@@ -140,5 +140,6 @@ module Anchor
   end
 
   # 固定の状態が変わったこと、または操作が失敗したことの知らせ。
-  record Event, outcome : Outcome, reason : Reason, mode : Mode, targets : Array(Target)
+  # saved は、決めておいた固定方向を基準にして固定したかである。
+  record Event, outcome : Outcome, reason : Reason, mode : Mode, targets : Array(Target), saved : Bool = false
 end

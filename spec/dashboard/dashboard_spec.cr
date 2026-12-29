@@ -672,6 +672,18 @@ private def band_button(index : Int32)
 end
 
 describe Dashboard::Aim do
+  it "コントローラーで指した向きを、1 度の刻みで受け取る" do
+    aim = Dashboard::Aim.new(-> { 10.0.as(Float64?) }, -> { lying_body })
+    aim.open
+    aim.point(84.4)
+    aim.degrees.should eq 84.0
+    aim.dirty?.should be_true
+    aim.point(-180.0)
+    aim.degrees.should eq 180.0
+    aim.point(Float64::NAN)
+    aim.degrees.should eq 180.0
+  end
+
   it "保存してある向きから始める" do
     aim = Dashboard::Aim.new(-> { 40.0.as(Float64?) }, -> { lying_body })
     aim.open
@@ -798,12 +810,23 @@ describe "Dashboard の足の固定方向" do
     canvas.texts.should contain("-45°")
     canvas.texts.should contain("まだ保存していません")
     canvas.texts.should_not contain("直近の記録")
+    canvas.texts.should contain("コントローラーで向ける")
     hits.map(&.action).should eq([
       Dashboard::View::ACTION_CLOSE_DIRECTION,
-      Dashboard::Presenter::ACTION_AIM_LEFT, Dashboard::Presenter::ACTION_AIM_RIGHT,
+      Dashboard::Presenter::ACTION_AIM_STEER,
       Dashboard::Presenter::ACTION_AIM_FIT,
+      Dashboard::Presenter::ACTION_AIM_LEFT, Dashboard::Presenter::ACTION_AIM_RIGHT,
       Dashboard::Presenter::ACTION_AIM_RESET, Dashboard::Presenter::ACTION_AIM_SAVE,
     ])
+  end
+
+  it "コントローラーで向きを決めている間は、やめるボタンと、ダッシュボードを閉じる案内を出す" do
+    shown = with_direction(aim: Dashboard::AimState.new(-45.0, true, true, lying_body, steering: true))
+    canvas = Dashboard::RecordingCanvas.new
+    view.render(canvas, shown, Dashboard::Page::Direction)
+    canvas.texts.should contain("コントローラーで向けるのをやめる")
+    canvas.texts.should contain("ダッシュボードを閉じて向けてください")
+    canvas.texts.should_not contain("まだ保存していません")
   end
 
   it "変えていない間は、元に戻すと保存を押せない。体の向きを読めない間は、合わせるボタンを押せない" do
@@ -813,6 +836,7 @@ describe "Dashboard の足の固定方向" do
     canvas.texts.should contain("腰と足の位置を読めていません")
     hits.map(&.action).should eq([
       Dashboard::View::ACTION_CLOSE_DIRECTION,
+      Dashboard::Presenter::ACTION_AIM_STEER,
       Dashboard::Presenter::ACTION_AIM_LEFT, Dashboard::Presenter::ACTION_AIM_RIGHT,
     ])
   end
@@ -829,14 +853,14 @@ describe "Dashboard の足の固定方向" do
     rig.usecase.page.should eq(Dashboard::Page::Status)
   end
 
-  it "戻るを押すと、何も伝えずに状態のページへ戻る" do
+  it "戻るを押すと、閉じたことを伝えて状態のページへ戻る" do
     rig = Rig.new(with_direction)
     rig.tick
     rig.act(Dashboard::View::ACTION_OPEN_DIRECTION)
     rig.click(*header_button)
     rig.usecase.page.should eq(Dashboard::Page::Status)
     rig.usecase.aiming?.should be_false
-    rig.pressed.should eq([Dashboard::View::ACTION_OPEN_DIRECTION])
+    rig.pressed.should eq([Dashboard::View::ACTION_OPEN_DIRECTION, Dashboard::View::ACTION_CLOSE_DIRECTION])
   end
 
   it "向きの矢印は、0 度で下、90 度で右を指す" do

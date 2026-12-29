@@ -80,21 +80,40 @@ If KxSleepKeeper exits or stops responding, the driver releases the lock by itse
 
 ## Setting the direction in advance
 
-The operations above lock to the direction your body has at that moment.
+Until a direction is saved, locking uses the direction your body has at that moment.
 If you lock after the direction has already drifted in your sleep, the drifted direction becomes the reference.
 To avoid this, you can decide the direction for your legs beforehand and save it.
 
+The saved direction is the reference for every way of locking: the long press, the buttons, and automatic locking.
+When the lock is applied, the hips and feet turn to the saved direction, whichever way your body is facing.
+The head is not moved, so if the saved direction differs from the way you are lying, your body appears bent against your neck by that difference.
+Set the direction after you are lying the way you sleep.
+
+### Pointing with a controller
+
 1. Press "Set direction" in the "Leg anchor direction" band of the dashboard tab
-2. Lie down the way you usually sleep. While the page is open, an arrow for the direction being set stays at your feet
-3. Press "Match my current body direction", or turn the arrow 5 degrees at a time with the counterclockwise and clockwise buttons until it runs along your body
-4. Press "Save"
+2. Press "Point with controller". The controllers vibrate once, briefly
+3. Close the dashboard and lie down the way you usually sleep. An arrow for the direction being set is at your feet
+4. Hold the trigger and point the controller where your feet should go. While you hold it, the arrow turns to where the controller points. When you let go, the arrow stays there
+5. When the arrow looks right, do the same long press as for locking (both A buttons for 2 seconds by default). This saves the direction and locks to it
+
+Either hand's trigger works. The arrow does not move while the controller points nearly straight up or down.
+Two minutes after the last trigger pull, the operation ends without saving and the controllers vibrate twice.
+If the long press is turned off, open the dashboard again and press "Save".
+
+### Adjusting with the buttons on the page
+
+The buttons on the same page also move the direction, for example to fine-tune after pointing.
+While this page is open, the arrow for the direction being set also stays at your feet.
+
+- "Match my current body direction" reads the current direction from head to feet. While locked it reads the corrected direction, so release the lock first
+- The counterclockwise and clockwise buttons turn the arrow 5 degrees at a time
+- "Save" saves the direction. Going back without saving discards the change
 
 The saved direction is stored in `anchor.direction_deg` as an angle relative to the play space.
 Set it again after moving the bed or changing the orientation of the play space.
 
-Only automatic locking (the next section and the sleep mode link) uses the saved direction.
-The long press and the buttons still lock to the direction your body has at that moment.
-The saved direction is also not used while `anchor.mode` is `"freeze"`. The automatic locking in the next section does not act with `"freeze"` either.
+The saved direction is not used while `anchor.mode` is `"freeze"`. The automatic locking in the next section does not act with `"freeze"` either.
 
 ## Locking automatically when lying down
 
@@ -121,7 +140,7 @@ These angles and times are provisional values chosen without recordings from rea
 | `anchor.follow_sleep` | `true` | Lock when OyasumiVR enters sleep mode and release when it leaves. Only acts when `sleep.oyasumivr.enabled` is true |
 | `anchor.auto_lie` | `false` | Lock after you stay lying down, and release when you sit up |
 | `anchor.lie_seconds` | `30.0` | Seconds lying down before locking. 1 to 120 |
-| `anchor.direction_deg` | none | Reference direction (degrees) for automatic locking. Written by "Set direction" in the dashboard. -180 to 180 |
+| `anchor.direction_deg` | none | Reference direction (degrees) for locking. Written by "Set direction" in the dashboard. -180 to 180 |
 | `anchor.tracking_system` | `"standable"` | Tracking system name of the trackers to act on |
 | `anchor.marker_seconds` | `5.0` | How long the arrow stays. `0` disables it |
 | `input.long_press.enabled` | `true` | Whether the long press toggles the lock |

@@ -40,6 +40,8 @@ module Input
   PATTERN_ANCHORED = [Buzz.new(200.milliseconds, 0.milliseconds)]
   # 解除したことを知らせる振動。2 回。
   PATTERN_RELEASED = [Buzz.new(120.milliseconds, 150.milliseconds), Buzz.new(120.milliseconds, 0.milliseconds)]
+  # 操作を受け付け始めたことを知らせる振動。短く 1 回。
+  PATTERN_READY = [Buzz.new(60.milliseconds, 0.milliseconds)]
   # 操作が通らなかったことを知らせる振動。短く 4 回。
   PATTERN_FAILED = Array.new(4) { Buzz.new(60.milliseconds, 80.milliseconds) }
 end

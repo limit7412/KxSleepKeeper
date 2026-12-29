@@ -78,6 +78,100 @@ module Input
     end
   end
 
+  # コントローラーの指す先で、向きを決める。
+  #
+  # 始めてから終えるまでの間、トリガーを引いている手のコントローラーが指す水平の向きを返す。
+  # トリガーを離すと、向きはそこで止まる。手を下ろしても、決めた向きは動かない。
+  # 向きを保存する操作は持たない。受け取った向きをどうするかは、呼ぶ側が決める。
+  class Steer
+    Log = ::Log.for("input")
+
+    # 引いている間だけ向きを動かすボタン（EVRButtonId）。トリガーである。
+    BUTTON = 33
+
+    # 最後にトリガーを引いてからこの長さが過ぎたら、やめたものとして扱う。
+    # 決めずに眠ってしまっても、足元の矢印が朝まで残らない。
+    TIMEOUT = 2.minutes
+
+    # コントローラーの指す向きの水平の成分がこれより短いと、向きを決めない。
+    # 真上や真下を指しているときは、わずかな手の傾きで水平の向きが大きく振れる。
+    MIN_HORIZONTAL = 0.35
+
+    def initialize(@repository : Repository)
+      @deadline = nil.as(Time::Instant?)
+      # 向きを動かしている手。両手で引いたときは、先に引いた手を使い続ける。
+      @hand = nil.as(Hand?)
+    end
+
+    def active? : Bool
+      !@deadline.nil?
+    end
+
+    # いま、トリガーを引いて向きを動かしているか。
+    def steering? : Bool
+      !@hand.nil?
+    end
+
+    def start(now : Time::Instant = Time.instant) : Nil
+      @deadline = now + TIMEOUT
+      @hand = nil
+    end
+
+    def stop : Nil
+      @deadline = nil
+      @hand = nil
+    end
+
+    # 始めてから、何も操作されないまま期限を過ぎたか。
+    def expired?(now : Time::Instant = Time.instant) : Bool
+      deadline = @deadline
+      !deadline.nil? && now >= deadline
+    end
+
+    # 主ループから繰り返し呼ぶ。向きを動かしている間、その向きを返す。
+    #
+    # 返すのはスタンディング空間での向き（ラジアン）で、+Z を 0、+X の側を正とする。
+    # ダッシュボードが開いている間は返さない。トリガーは画面のボタンを押すのに使われている。
+    def step(now : Time::Instant = Time.instant) : Float64?
+      return nil unless active?
+
+      if @repository.dashboard_open?
+        @hand = nil
+        return nil
+      end
+
+      hand = held_hand
+      @hand = hand
+      return nil unless hand
+
+      @deadline = now + TIMEOUT
+      @repository.pose(hand).try { |matrix| Steer.heading(matrix) }
+    end
+
+    # コントローラーの姿勢から、指している水平の向きを求める。決められなければ nil を返す。
+    #
+    # OpenVR の機器は、自分の -Z の向きを前にしている。行列の 3 列目が機器の +Z の向きである。
+    def self.heading(matrix : StaticArray(Float32, 12)) : Float64?
+      x = -matrix[2].to_f64
+      z = -matrix[10].to_f64
+      return nil unless x.finite? && z.finite?
+      return nil unless Math.hypot(x, z) >= MIN_HORIZONTAL
+      Math.atan2(x, z)
+    end
+
+    private def held_hand : Hand?
+      mask = 1_u64 << BUTTON
+      held = [Hand::Left, Hand::Right].select do |hand|
+        buttons = @repository.buttons(hand)
+        !buttons.nil? && buttons & mask != 0
+      end
+      current = @hand
+      return current if current && held.includes?(current)
+      # 両手で同時に引き始めたときは、右手を使う。
+      held.last?
+    end
+  end
+
   # 振動のパターンを鳴らす。
   #
   # OpenVR の振動は 1 回が数ミリ秒で終わる。続けて震わせるには呼び続ける必要があるので、

@@ -181,6 +181,8 @@ module KxSleepKeeper
       input = Input::OpenVRRepository.new(@openvr)
       @long_press = Input::LongPress.new(input)
       @haptics = Input::Haptics.new(input)
+      # ダッシュボードを閉じた VR 空間で、コントローラーを向けて足の固定方向を決める操作。
+      @steer = Input::Steer.new(input)
       @marker = Marker::Usecase.new(Marker::OpenVRRepository.new(@openvr))
       # 矢印を出す長さ。0 なら出さない。
       @marker_duration = Time::Span.zero
@@ -1111,7 +1113,7 @@ module KxSleepKeeper
     private def anchor_message(event : Anchor::Event) : String
       key =
         case event.outcome
-        in .anchored?            then anchored_by_saved?(event) ? "notify.anchor.anchored_saved" : "notify.anchor.anchored"
+        in .anchored?            then event.saved ? "notify.anchor.anchored_saved" : "notify.anchor.anchored"
         in .released?            then event.reason.driver? ? "notify.anchor.released_by_driver" : "notify.anchor.released"
         in .not_anchored?        then "notify.anchor.not_anchored"
         in .disabled?            then "notify.anchor.disabled"
@@ -1126,11 +1128,6 @@ module KxSleepKeeper
         end
       mode = Runtime::I18n.t(event.mode.direction? ? "anchor.mode.direction" : "anchor.mode.freeze")
       Runtime::I18n.t(key, {"mode" => mode, "system" => @config.current.anchor.tracking_system})
-    end
-
-    # 決めておいた向きで固定したか。自動の固定が、向きだけの固定で、向きを決めてあるときに使う。
-    private def anchored_by_saved?(event : Anchor::Event) : Bool
-      !event.reason.manual? && event.mode.direction? && !@anchor.settings.direction.nil?
     end
 
     # 固定した向きを示す矢印を足元へ出す。出せなくても固定は働くので、失敗は握る。
@@ -1286,7 +1283,11 @@ module KxSleepKeeper
     # ドライバへの問い合わせは usecase の側が 1 秒ごとに間引く。
     private def step_anchor : Nil
       @errors.guard("error.long_press") do
-        @anchor.toggle if @openvr.opened? && @long_press.step
+        step_steer
+        if @openvr.opened? && @long_press.step
+          # 向きを決めている間の長押しは、切り替えではなく、その向きの保存に使う。
+          @steer.active? ? confirm_steer : @anchor.toggle
+        end
         @haptics.step
       end
       @errors.guard("error.anchor") { @anchor.step }
@@ -1297,11 +1298,66 @@ module KxSleepKeeper
       @tray.anchored = @anchor.anchored?
     end
 
-    # 足の固定方向を決める画面を見ている間、決めようとしている向きの矢印を足元へ出し続ける。
+    # コントローラーで向きを決めている間、指された向きを、決めようとしている向きへ写す。
+    private def step_steer : Nil
+      return unless @steer.active?
+
+      # 保存できない状況になったら、続けても決められないのでやめる。
+      unless @openvr.opened? && @anchor.settings.enabled && !@config_handed_over
+        @steer.stop
+        return
+      end
+
+      if heading = @steer.step
+        @aim.point(heading * 180.0 / Math::PI)
+      elsif @steer.expired?
+        @steer.stop
+        Log.info { "コントローラーでの固定方向の設定を、操作が無いためやめた" }
+        @haptics.play(Input::PATTERN_RELEASED)
+        note(Runtime::I18n.t("dashboard.aim.steer_expired"))
+      end
+    end
+
+    # コントローラーで向きを決めるのを始める。始めていれば、やめる。
+    private def toggle_steer : Nil
+      if @steer.active?
+        @steer.stop
+        return
+      end
+
+      @steer.start
+      Log.info { "コントローラーでの固定方向の設定を始めた" }
+      @haptics.play(Input::PATTERN_READY)
+    end
+
+    # コントローラーで決めた向きを保存し、その向きで固定する。
     #
-    # 画面を離れるか、ダッシュボードを閉じたら消す。
+    # 保存と固定を 1 回の長押しで済ませる。寝た姿勢のまま、決めた向きが体にどう働くかをその場で確かめられる。
+    # 姿勢をそのまま保つ方式では固定方向を使わないので、保存だけを行う。
+    private def confirm_steer : Nil
+      degrees = @aim.degrees
+      @steer.stop
+      unless save_anchor(&.with_anchor_direction(degrees))
+        @haptics.play(Input::PATTERN_FAILED)
+        return
+      end
+
+      Log.info { "コントローラーで決めた固定方向を保存した（#{degrees} 度）" }
+      note(Runtime::I18n.t("dashboard.direction.saved_notice", {"value" => Dashboard::Presenter.degrees(degrees)}))
+      if @anchor.settings.mode.direction?
+        @anchor.anchor
+      else
+        @haptics.play(Input::PATTERN_ANCHORED)
+      end
+    end
+
+    # 足の固定方向を決めている間、決めようとしている向きの矢印を足元へ出し続ける。
+    #
+    # 画面で決めている間は、画面を離れるか、ダッシュボードを閉じたら消す。
+    # コントローラーで決めている間は、ダッシュボードを閉じても出し続ける。
     private def preview_direction : Nil
-      unless @openvr.opened? && @anchor.settings.enabled && @dashboard.try(&.aiming?)
+      aiming = @steer.active? || @dashboard.try(&.aiming?)
+      unless @openvr.opened? && @anchor.settings.enabled && aiming
         @marker.end_preview
         return
       end
@@ -1404,7 +1460,7 @@ module KxSleepKeeper
       return nil unless @anchor.settings.enabled
       return nil if @config_handed_over
 
-      Dashboard::AimState.new(@aim.degrees, @aim.dirty?, @aim.can_fit?, @aim.body)
+      Dashboard::AimState.new(@aim.degrees, @aim.dirty?, @aim.can_fit?, @aim.body, @steer.active?)
     end
 
     private def anchor_state : Dashboard::AnchorState?
@@ -1438,12 +1494,15 @@ module KxSleepKeeper
         when Dashboard::Presenter::ACTION_UPDATE_DOWNLOAD then handle(Runtime::Tray::Command::DownloadUpdate)
         when Dashboard::Presenter::ACTION_UPDATE_APPLY    then handle(Runtime::Tray::Command::ApplyUpdate)
         when Dashboard::View::ACTION_OPEN_DIRECTION       then @aim.open
+        when Dashboard::View::ACTION_CLOSE_DIRECTION      then @steer.stop
+        when Dashboard::Presenter::ACTION_AIM_STEER       then toggle_steer
         when Dashboard::Presenter::ACTION_AIM_LEFT        then @aim.turn(1)
         when Dashboard::Presenter::ACTION_AIM_RIGHT       then @aim.turn(-1)
         when Dashboard::Presenter::ACTION_AIM_FIT         then @aim.fit
         when Dashboard::Presenter::ACTION_AIM_RESET       then @aim.reset
         when Dashboard::Presenter::ACTION_AIM_SAVE
           degrees = @aim.degrees
+          @steer.stop
           if save_anchor(&.with_anchor_direction(degrees))
             note(Runtime::I18n.t("dashboard.direction.saved_notice", {"value" => Dashboard::Presenter.degrees(degrees)}))
           end

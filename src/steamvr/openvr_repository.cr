@@ -256,6 +256,13 @@ module SteamVR
       call.call(index, 0_u32, microseconds.clamp(0, 3999).to_u16)
     end
 
+    # スタンディング空間での、その手のコントローラーの今の姿勢。コントローラーが無ければ nil を返す。
+    def controller_pose(hand : Hand) : DevicePose?
+      index = controller_index(hand)
+      return nil unless index
+      device_poses[index]?
+    end
+
     private def controller_index(hand : Hand) : UInt32?
       return nil unless @opened
 

@@ -30,8 +30,16 @@ module Marker
     # 1 画素を縦横この数に分けて数える。図形の縁をなめらかにする。
     SAMPLES = 3
 
+    @@arrow : Bytes? = nil
+
     # RGBA の画素を、上の行から順に返す。色は透明度を掛ける前の値である。
+    #
+    # 画像は変わらないので、1 回だけ作って使い回す。返した画素は書き換えないこと。
     def self.arrow : Bytes
+      @@arrow ||= render
+    end
+
+    private def self.render : Bytes
       pixels = Bytes.new(WIDTH * HEIGHT * 4)
       HEIGHT.times do |row|
         WIDTH.times do |column|

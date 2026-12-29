@@ -13,6 +13,29 @@ private class FakeControllers < Input::Repository
   def pulse(hand : Input::Hand) : Nil
     @pulses << hand
   end
+
+  property left_pose : StaticArray(Float32, 12)? = nil
+  property right_pose : StaticArray(Float32, 12)? = nil
+  property? dashboard_open : Bool = false
+
+  def pose(hand : Input::Hand) : StaticArray(Float32, 12)?
+    hand.left? ? left_pose : right_pose
+  end
+end
+
+private TRIGGER = 1_u64 << 33
+
+# 水平の向き heading（ラジアン）を指し、pitch（ラジアン）だけ上を向いたコントローラーの姿勢。
+# 機器の前は -Z なので、3 列目へ前の逆を入れる。
+private def pointing(heading : Float64, pitch : Float64 = 0.0) : StaticArray(Float32, 12)
+  x = Math.sin(heading) * Math.cos(pitch)
+  y = Math.sin(pitch)
+  z = Math.cos(heading) * Math.cos(pitch)
+  StaticArray[
+    0_f32, 0_f32, (-x).to_f32, 0_f32,
+    0_f32, 1_f32, (-y).to_f32, 1_f32,
+    0_f32, 0_f32, (-z).to_f32, 0_f32,
+  ]
 end
 
 private A = 1_u64 << 7
@@ -142,5 +165,103 @@ describe Input::Haptics do
     haptics.play(Input::PATTERN_ANCHORED, start)
     haptics.step(start + 10.milliseconds)
     controllers.pulses.should be_empty
+  end
+end
+
+describe Input::Steer do
+  it "始めるまでは、トリガーを引いても向きを返さない" do
+    controllers = FakeControllers.new
+    controllers.right = TRIGGER
+    controllers.right_pose = pointing(1.0)
+    steer = Input::Steer.new(controllers)
+
+    steer.active?.should be_false
+    steer.step.should be_nil
+  end
+
+  it "トリガーを引いている間、その手のコントローラーが指す水平の向きを返す" do
+    controllers = FakeControllers.new
+    controllers.right_pose = pointing(Math::PI / 2, 0.3)
+    steer = Input::Steer.new(controllers)
+    start = Time.instant
+    steer.start(start)
+
+    steer.step(start).should be_nil
+    steer.steering?.should be_false
+
+    controllers.right = TRIGGER
+    steer.step(start).not_nil!.should be_close(Math::PI / 2, 1e-6)
+    steer.steering?.should be_true
+
+    controllers.right = 0_u64
+    steer.step(start).should be_nil
+  end
+
+  it "両手で引いたときは、先に引いた手を使い続ける" do
+    controllers = FakeControllers.new
+    controllers.left_pose = pointing(-1.0)
+    controllers.right_pose = pointing(1.0)
+    steer = Input::Steer.new(controllers)
+    start = Time.instant
+    steer.start(start)
+
+    controllers.left = TRIGGER
+    steer.step(start).not_nil!.should be_close(-1.0, 1e-6)
+    controllers.right = TRIGGER
+    steer.step(start).not_nil!.should be_close(-1.0, 1e-6)
+
+    controllers.left = 0_u64
+    steer.step(start).not_nil!.should be_close(1.0, 1e-6)
+  end
+
+  it "真上に近い向きを指している間は、向きを返さない" do
+    controllers = FakeControllers.new
+    controllers.right = TRIGGER
+    controllers.right_pose = pointing(0.5, 1.4)
+    steer = Input::Steer.new(controllers)
+    steer.start
+
+    steer.step.should be_nil
+    steer.steering?.should be_true
+  end
+
+  it "コントローラーを追跡できていなければ、向きを返さない" do
+    controllers = FakeControllers.new
+    controllers.right = TRIGGER
+    steer = Input::Steer.new(controllers)
+    steer.start
+
+    steer.step.should be_nil
+  end
+
+  it "ダッシュボードが開いている間は、トリガーを引いても向きを返さない" do
+    controllers = FakeControllers.new
+    controllers.right = TRIGGER
+    controllers.right_pose = pointing(1.0)
+    controllers.dashboard_open = true
+    steer = Input::Steer.new(controllers)
+    steer.start
+
+    steer.step.should be_nil
+    steer.steering?.should be_false
+  end
+
+  it "最後にトリガーを引いてから 2 分で期限が切れる" do
+    controllers = FakeControllers.new
+    controllers.right_pose = pointing(1.0)
+    steer = Input::Steer.new(controllers)
+    start = Time.instant
+    steer.start(start)
+
+    steer.expired?(start + 119.seconds).should be_false
+    controllers.right = TRIGGER
+    steer.step(start + 100.seconds)
+    controllers.right = 0_u64
+    steer.expired?(start + 130.seconds).should be_false
+    steer.expired?(start + 220.seconds).should be_true
+
+    steer.stop
+    steer.active?.should be_false
+    steer.expired?(start + 300.seconds).should be_false
   end
 end
