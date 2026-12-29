@@ -42,7 +42,7 @@ describe Config::Usecase do
       anchor = Config::Root.default.anchor
       anchor.auto_lie.should be_false
       anchor.direction_deg.should be_nil
-      anchor.lie_seconds.should eq 10.0
+      anchor.lie_seconds.should eq 30.0
     end
 
     it "横になってから固定するまでの秒数は、1 から 120 までを通す" do

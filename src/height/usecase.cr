@@ -9,8 +9,9 @@ module Height
   #
   # 1. トラッキングできている間、基準位置を短い窓に溜める。
   # 2. トラッキングを失ったら、窓から「ロスト前の基準位置」を決めて固定する。
-  # 3. 復帰したら、設定の時間だけ待ってから基準位置を読む。
+  # 3. 復帰したら、設定の時間だけ待ってから基準位置を読む。ロストが MIN_LOST に満たなければ、判定せずに 1 へ戻る。
   # 4. 高さの差が下限と上限の間にあれば、差の分だけ基準位置を戻す。
+  #    ただし、ロストの前後で基準位置が滑らかに動いていたら、利用者の操作と見て戻さない。
   # 5. 戻した後にもう一度読み、戻っていなければ回数の上限まで繰り返す。
   #
   # 書き直すかどうかは基準位置の変化だけで決め、HMD の位置では決めない。
@@ -20,6 +21,11 @@ module Height
   #
   # トラッキングできている間の基準位置の変化は、利用者の操作として受け入れる。
   # ほかのアプリでプレイスペースを動かす操作と、意図しない変化とを区別できないためである。
+  #
+  # 復帰してから判定するまでの待ちの間は、この 2 つを動き方で区別する。
+  # 手でプレイスペースを動かすと、基準位置は何拍もかけて少しずつ動く。
+  # SteamVR が基準位置を読み直したときは、1 拍で別の値へ替わる。
+  # 判定の根拠にした記録は 1 晩ぶんで、読み直しで替わった例はその中に無い。1 拍で替わるというのは推定である。
   #
   # HMD の位置も溜めるが、使うのは手動で戻すときの戻し先とログだけである。
   #
@@ -59,6 +65,30 @@ module Height
     # 何度でも書き直すと、そのアプリと交互に書き続けることになる。
     MAX_ATTEMPTS = 3
 
+    # これより短いロストは判定しない。
+    #
+    # 睡眠中の記録では、一晩のロスト 275 回のうち 263 回が 1 秒に満たず、そのどれでも基準位置は変わっていなかった。
+    # 短いロストのたびに判定を始めると、復帰後の待ちの間に利用者がプレイスペースを動かす機会が増え、
+    # 操作を意図しない変化と取り違えやすくなる。
+    MIN_LOST = 1.second
+
+    # 基準位置が動いたと見なす 1 拍あたりの差。
+    #
+    # 基準位置は SteamVR が持つ設定値で、読むたびに揺れることは無い。
+    # ゆっくり動かす操作も拾えるよう、STABLE_EPSILON より小さくしてある。
+    MOTION_EPSILON = 0.001
+
+    # 基準位置が続けてこの拍数だけ動いたら、滑らかな動きと見なす。
+    #
+    # 記録にある手での移動は、短いものでも 0.3 秒かかっていた。読む間隔が 100 ms なら 2 拍以上にまたがる。
+    GRADUAL_STEPS = 2
+
+    # 基準位置を続けて読めたと見なす間隔の上限。
+    #
+    # 読めなかった拍や短いロストを挟むと、その間に何拍かけて動いたのかが分からない。
+    # これより間が空いた 2 点の差は、続けて動いた拍に数えない。読む間隔の 100 ms より長くしてある。
+    MOTION_MAX_INTERVAL = 250.milliseconds
+
     # 手動で戻すときに、変わっていないと見なす差。
     MANUAL_EPSILON = 0.005
 
@@ -83,11 +113,61 @@ module Height
     getter history : Array(Record) = [] of Record
     # 手動で覚えた高さ。
     getter remembered_height : Float64?
-    # 測り始めてからトラッキングを失った回数。落ち着く前に失い直したぶんは数えない。
+    # 測り始めてからトラッキングを失った回数。
+    # MIN_LOST に満たないものと、落ち着く前に失い直したぶんは数えない。
     getter lost_count : Int32 = 0
 
     private record Sample, at : Time::Instant, position : Position
     private record ZeroSample, at : Time::Instant, pose : ZeroPose
+
+    # 基準位置が続けて動いた拍を数え、滑らかな動きがあったかを覚える。
+    private class Motion
+      getter? gradual : Bool = false
+
+      def initialize
+        @previous = nil.as(ZeroSample?)
+        @run = 0
+      end
+
+      def feed(sample : ZeroSample) : Nil
+        previous = @previous
+        @previous = sample
+        # 間が空いた 2 点は比べない。その間は読めておらず、何拍で動いたのかが分からない。
+        unless previous && sample.at - previous.at <= MOTION_MAX_INTERVAL
+          @run = 0
+          return
+        end
+
+        if Motion.moved?(sample.pose, previous.pose)
+          @run += 1
+          @gradual = true if @run >= GRADUAL_STEPS
+        else
+          @run = 0
+        end
+      end
+
+      # 読めない間を挟む。その前後の差は、何拍で動いたのかが分からないので数えない。
+      def gap : Nil
+        @previous = nil
+        @run = 0
+      end
+
+      def clear : Nil
+        gap
+        @gradual = false
+      end
+
+      def self.moved?(pose : ZeroPose, previous : ZeroPose) : Bool
+        Math.hypot(pose.lift_from(previous), pose.horizontal_distance_from(previous)) >= MOTION_EPSILON
+      end
+
+      # 並べた基準位置の中に、滑らかな動きがあるか。
+      def self.gradual?(samples : Array(ZeroSample)) : Bool
+        motion = new
+        samples.each { |sample| motion.feed(sample) }
+        motion.gradual?
+      end
+    end
 
     # 自動で書き直してよいかを問うフック。composition root が睡眠モードの状態を差し込む。
     #
@@ -115,6 +195,14 @@ module Height
       @recovered_at = nil.as(Time::Instant?)
       # このロストについて書き直した回数。
       @attempts = 0
+      # このロストを回数とログに数えたか。MIN_LOST を過ぎたときに数える。
+      @counted = false
+      # 落ち着くのを待っている間に失い直したロストか。
+      @relost = false
+      # ロストの直前に、基準位置が滑らかに動いていたか。
+      @moved_before = false
+      # 復帰してからの基準位置の動き。
+      @motion = Motion.new
       # 直近のロストの前にあった高さ。手動で戻すときの戻し先に使う。
       @last_baseline_height = nil.as(Float64?)
     end
@@ -153,7 +241,7 @@ module Height
       in .tracking?
         sample.tracked? ? push(now, sample) : lose(now, sample)
       in .lost?
-        recover(now, sample) if sample.tracked?
+        sample.tracked? ? recover(now, sample) : count_loss(now, sample)
       in .settling?
         sample.tracked? ? settle(now, sample) : lose_again(now)
       end
@@ -206,6 +294,8 @@ module Height
       @baseline = nil
       @recovered_at = nil
       @attempts = 0
+      @moved_before = false
+      @motion.clear
       Log.info { "手動で高さを決めたため、復帰後の自動の判定を打ち切る" }
     end
 
@@ -221,6 +311,10 @@ module Height
       @recovered_at = nil
       @attempts = 0
       @lost_count = 0
+      @counted = false
+      @relost = false
+      @moved_before = false
+      @motion.clear
     end
 
     private def current_sample : HmdSample?
@@ -236,15 +330,18 @@ module Height
       push(now, sample)
     end
 
-    private def push(now : Time::Instant, sample : HmdSample) : Nil
+    # 位置を窓へ足す。基準位置を足せたら、その値を返す。
+    private def push(now : Time::Instant, sample : HmdSample) : ZeroPose?
       oldest = now - WINDOW
       @window << Sample.new(now, sample.position)
       @window.reject! { |entry| entry.at < oldest }
 
       # 使えない値は溜めない。溜めると、それをロスト前の基準位置として覚えることがある。
       pose = @repository.zero_pose
-      @zero_window << ZeroSample.new(now, pose) if pose && pose.plausible?
+      pose = nil unless pose && pose.plausible?
+      @zero_window << ZeroSample.new(now, pose) if pose
       @zero_window.reject! { |entry| entry.at < oldest }
+      pose
     end
 
     private def clear_windows : Nil
@@ -252,22 +349,80 @@ module Height
       @zero_window.clear
     end
 
+    # 窓は消さない。ロストが MIN_LOST に満たなければ、同じ窓へ続けて溜める。
     private def lose(now : Time::Instant, sample : HmdSample) : Nil
-      @zero_baseline = zero_pose_before(now - MARGIN)
-      @baseline = position_between(now - WINDOW, now - MARGIN)
-      @last_baseline_height = @baseline.try(&.y) || @last_baseline_height
+      cutoff = now - MARGIN
+      before = zero_sample_before(cutoff)
+      @zero_baseline = before.try(&.pose)
+      @baseline = position_between(now - WINDOW, cutoff)
+      # ロスト前の値に選んだ基準位置から後に、滑らかな動きがあったかを見る。
+      # 利用者がプレイスペースを動かしている最中に失った場合、復帰後に見つかる差はその操作の続きである。
+      tail = @zero_window.select { |entry| entry.at > cutoff }
+      tail.unshift(before) if before
+      @moved_before = Motion.gradual?(tail)
+      @motion.clear
       @lost_at = now
       @attempts = 0
-      clear_windows
+      @counted = false
+      @relost = false
       @phase = Phase::Lost
-      @lost_count += 1
+      Log.debug { "HMD がトラッキングを失った (tracking result #{sample.tracking_result})" }
+    end
+
+    # ロストが MIN_LOST を過ぎたら、回数とログに数える。
+    private def count_loss(now : Time::Instant, sample : HmdSample) : Nil
+      return if @counted || @relost
+      lost_at = @lost_at
+      return if lost_at && now - lost_at < MIN_LOST
+
+      count_loss
       Log.info { "HMD がトラッキングを失った (tracking result #{sample.tracking_result})" }
+    end
+
+    private def count_loss : Nil
+      return if @counted || @relost
+
+      @counted = true
+      @lost_count += 1
     end
 
     private def recover(now : Time::Instant, sample : HmdSample) : Nil
       @lost_for = @lost_at.try { |lost_at| now - lost_at } || Time::Span.zero
+      if !@relost && @lost_for < MIN_LOST
+        resume(now, sample)
+        return
+      end
+
+      # ちょうど MIN_LOST で戻ったロストは、失っている間の拍では数えていない。
+      count_loss
+      # 手動で戻すときの戻し先は、判定するロストの前の高さにする。
+      @last_baseline_height = @baseline.try(&.y) || @last_baseline_height
       wait_for_settle(now)
-      push(now, sample)
+      feed(now, push(now, sample))
+    end
+
+    # MIN_LOST に満たないロストから戻った。判定せず、位置を溜める段階へ戻る。
+    #
+    # 短いロストは、トラッキングできていた間と同じに扱う。間に基準位置が変わっていても、ここでは戻さない。
+    # 窓には変わる前の値が残るので、1 秒以内に長いロストが続けば、その判定で戻す対象になる。
+    # ロストの直前に変わった基準位置を、そのロストによる変化として扱うのと同じ規則である。
+    # 変わったことはログへ残す。短いロストで高さが変わる環境があれば、この行でそれが分かる。
+    private def resume(now : Time::Instant, sample : HmdSample) : Nil
+      before = @zero_window.last?.try(&.pose)
+      @phase = Phase::Tracking
+      @zero_baseline = nil
+      @baseline = nil
+      @moved_before = false
+      after = push(now, sample)
+      Log.debug { "#{MIN_LOST.total_seconds} 秒に満たないロストのため判定しない (#{@lost_for.total_milliseconds.round.to_i} ms)" }
+      return unless before && after
+
+      delta = -after.lift_from(before)
+      return if delta.abs < @settings.min_correction
+      Log.info do
+        "#{MIN_LOST.total_seconds} 秒に満たないロストの間に、基準位置による高さが #{signed(delta)} m 変わった。" \
+        "短いロストは判定しない"
+      end
     end
 
     # 落ち着くのを待っている間にまた失った。
@@ -276,18 +431,28 @@ module Height
     # ずれた後の高さを「元の高さ」として覚えることになる。
     private def lose_again(now : Time::Instant) : Nil
       clear_windows
+      @motion.gap
+      @relost = true
       @phase = Phase::Lost
       Log.debug { "落ち着く前にまたトラッキングを失った" }
+    end
+
+    # 復帰してからの基準位置の動きへ 1 拍ぶんを足す。
+    #
+    # 読めなかった拍では何も足さない。次に読めた値とは間が空くので、その差は続けて動いた拍に数えない。
+    private def feed(now : Time::Instant, pose : ZeroPose?) : Nil
+      @motion.feed(ZeroSample.new(now, pose)) if pose
     end
 
     private def wait_for_settle(now : Time::Instant) : Nil
       @recovered_at = now
       clear_windows
+      @motion.gap
       @phase = Phase::Settling
     end
 
     private def settle(now : Time::Instant, sample : HmdSample) : Nil
-      push(now, sample)
+      feed(now, push(now, sample))
       recovered_at = @recovered_at
       return if recovered_at && now - recovered_at < @settings.settle
 
@@ -315,6 +480,12 @@ module Height
         # 書き直した後の確認で戻っていた場合は、書き直したときに記録してある。
         finish(Outcome::Unchanged, delta, horizontal) if @attempts == 0
         @phase = Phase::Tracking
+        return
+      end
+
+      # 利用者が動かした高さは、設定に依らず戻さない。観察だけの設定でも、ずれとは記録しない。
+      if @moved_before || @motion.gradual?
+        finish(Outcome::Moved, delta, horizontal)
         return
       end
 
@@ -372,6 +543,8 @@ module Height
         else
           Log.info { "復帰した。高さは変わっていない: #{detail}" }
         end
+      in .moved?
+        Log.info { "復帰した。高さが変わっているが、基準位置が滑らかに動いていたため、利用者の操作と見て書き込まない: #{detail}" }
       in .observed?
         Log.info { "復帰した。高さがずれているが、観察だけの設定のため書き込まない: #{detail}" }
       in .corrected?
@@ -415,9 +588,9 @@ module Height
     #
     # 溜め始めた直後で、その時刻より前の値が無ければ、最も古い値を返す。
     # 自分で書き直した直後がこれにあたり、窓には書き直した後の値しか無い。
-    private def zero_pose_before(cutoff : Time::Instant) : ZeroPose?
+    private def zero_sample_before(cutoff : Time::Instant) : ZeroSample?
       older = @zero_window.select { |entry| entry.at <= cutoff }
-      (older.last? || @zero_window.first?).try(&.pose)
+      older.last? || @zero_window.first?
     end
 
     # ロスト前と比べた HMD の高さの差。どちらかを測れていなければ nil を返す。

@@ -95,7 +95,7 @@ module Anchor
     # nil なら、固定する時点の姿勢を基準にする。
     direction : Float64? = nil,
     # 横になってから固定するまでに待つ長さ。
-    lie_after : Time::Span = 10.seconds
+    lie_after : Time::Span = 30.seconds
 
   # 操作の結末。
   enum Outcome

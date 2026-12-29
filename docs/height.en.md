@@ -13,6 +13,12 @@ The jump goes away by itself, so cancelling it by moving the standing zero pose 
 It also does nothing when the standing zero pose changes while the HMD is tracked.
 That change cannot be told apart from moving the play space with another app, so the new height is taken as the original from then on.
 
+A height you set by dragging the play space right after tracking recovers is also left alone.
+Dragging moves the standing zero pose little by little, which sets it apart from a reload that replaces the value in one step.
+The log gets a line saying the change was taken as a user operation.
+
+Losses shorter than 1 second are not judged.
+
 By default it only records the shift and rewrites nothing.
 The record is written to the current day's log in the log folder.
 To restore the original height, set `height.mode` to `"restore"` in the config file and choose "Reload config" in the tray menu.
@@ -30,7 +36,7 @@ The default lower and upper limits are provisional and will be revisited once th
 Keep two things in mind when you use `"restore"`.
 
 - Restoring the height is saved as part of the SteamVR play space setup. The value before each rewrite is written to the log.
-- A change to the standing zero pose while tracking is lost is reverted even when you made it yourself. If you move the play space with another app while you are awake, use the OyasumiVR integration below or switch back to `"observe"`.
+- A change you make while tracking is lost, and a change that lands in one step right after recovery (such as resetting the play space position), cannot be told apart from a reload and is reverted. If you move the play space with another app while you are awake, use the OyasumiVR integration below or switch back to `"observe"`.
 
 ## OyasumiVR integration
 

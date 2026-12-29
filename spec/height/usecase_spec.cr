@@ -324,8 +324,252 @@ describe Height::Usecase do
       driver.usecase.history.should be_empty
 
       driver.run(2.seconds)
-      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.outcomes.should eq [Height::Outcome::Moved]
       driver.usecase.history.last.height_delta.should be_close(0.57, 1e-4)
+    end
+
+    # 復帰の 4 秒後に、利用者がプレイスペースを掴んで下げた記録にあたる。
+    it "復帰後の待ちの間に滑らかに動いた高さは、利用者の操作と見て戻さない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(4.seconds)
+      4.times do
+        driver.repository.floor += 0.05
+        driver.run(100.milliseconds)
+      end
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Moved]
+      driver.usecase.history.last.height_delta.should be_close(-0.20, 1e-4)
+      driver.repository.writes.should be_empty
+      driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+
+    it "観察だけの設定でも、滑らかに動いた高さはずれと記録しない" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(1.second)
+      3.times do
+        driver.repository.floor += 0.05
+        driver.run(100.milliseconds)
+      end
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Moved]
+    end
+
+    it "ゆっくり動かした高さも、利用者の操作と見る" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(500.milliseconds)
+      # 1 秒に 2 cm の速さで 4 秒かける。
+      40.times do
+        driver.repository.floor -= 0.002
+        driver.run(100.milliseconds)
+      end
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Moved]
+      driver.repository.writes.should be_empty
+    end
+
+    # SteamVR の読み直しが、復帰の少し後に起きる場合にあたる。
+    it "復帰後の待ちの間に 1 拍で替わった高さは戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(2.seconds)
+      driver.repository.floor -= 0.42
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    # 読めなかった拍の間に何拍かけて動いたのかは分からない。
+    it "基準位置を読めなかった拍を挟んだ 2 回の変化は、滑らかな動きに数えない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(1.second)
+      driver.repository.floor -= 0.2
+      driver.run(100.milliseconds)
+      driver.repository.unreadable = true
+      driver.run(300.milliseconds)
+      driver.repository.unreadable = false
+      driver.repository.floor -= 0.2
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.4, 1e-4)
+    end
+
+    it "滑らかに動いても、差が下限に届かなければ変わっていないと記録する" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(1.second)
+      3.times do
+        driver.repository.floor -= 0.01
+        driver.run(100.milliseconds)
+      end
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+    end
+
+    it "動かしている最中に失った場合も、利用者の操作と見て戻さない" do
+      driver = Driver.new
+      driver.warm_up
+
+      5.times do
+        driver.repository.floor -= 0.05
+        driver.run(100.milliseconds)
+      end
+      driver.lose_for(4.seconds, shift: 0.1)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Moved]
+      driver.repository.writes.should be_empty
+    end
+
+    it "待ちの間に失い直しても、その前の滑らかな動きを覚えている" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(1.second)
+      4.times do
+        driver.repository.floor += 0.05
+        driver.run(100.milliseconds)
+      end
+      driver.lose_for(3.seconds)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Moved]
+      driver.repository.writes.should be_empty
+    end
+
+    it "利用者の操作と見た次のロストでは、あらためて判定する" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds)
+      driver.run(1.second)
+      4.times do
+        driver.repository.floor += 0.05
+        driver.run(100.milliseconds)
+      end
+      driver.run(8.seconds)
+      driver.lose_for(4.seconds, shift: 0.3)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Moved, Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.3, 1e-4)
+    end
+
+    it "1 秒に満たないロストは判定せず、回数にも数えない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(500.milliseconds, shift: 0.42)
+      driver.usecase.phase.should eq Height::Usecase::Phase::Lost
+      driver.run(8.seconds)
+
+      driver.usecase.history.should be_empty
+      driver.repository.writes.should be_empty
+      driver.usecase.lost_count.should eq 0
+      driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+
+    it "1 秒以上のロストは回数に数える" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(900.milliseconds)
+      driver.usecase.lost_count.should eq 0
+      driver.run(300.milliseconds)
+      driver.usecase.lost_count.should eq 1
+      driver.repository.regain
+      driver.run(8.seconds)
+
+      driver.usecase.lost_count.should eq 1
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+    end
+
+    it "失っていた拍がちょうど 1 秒に達して戻ったロストも、回数に数える" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(1.second)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.usecase.lost_count.should eq 1
+    end
+
+    # ロストの直前に変わった基準位置と同じく、続くロストによる変化として扱う。
+    it "短いロストの間に変わった高さは、1 秒以内に長いロストが続けば戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(300.milliseconds, shift: 0.42)
+      driver.run(300.milliseconds)
+      driver.lose_for(4.seconds)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "短いロストの間に変わった高さは、長いロストが続かなければ受け入れる" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(300.milliseconds, shift: 0.42)
+      driver.run(3.seconds)
+      driver.lose_for(4.seconds)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    # 短いロストで窓を捨てると、続くロストで元の高さを決められない。
+    it "短いロストの直後に長く失っても、短いロストの前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(300.milliseconds)
+      driver.run(300.milliseconds)
+      driver.lose_for(4.seconds, shift: 0.42)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "待ちの間の短いロストでは、判定を打ち切らない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(4.seconds, shift: 0.42)
+      driver.run(1.second)
+      driver.lose_for(300.milliseconds)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.lost_count.should eq 1
     end
 
     it "確定に失敗したら、書き直したとは記録しない" do
@@ -423,7 +667,7 @@ describe Height::Usecase do
       driver.warm_up
 
       (Height::Usecase::HISTORY_LIMIT + 3).times do
-        driver.lose_for(1.second)
+        driver.lose_for(2.seconds)
         driver.run(6.seconds)
       end
 
