@@ -15,10 +15,10 @@ module Dashboard
     Accent
   end
 
-  # 上に並べる札 1 枚。見出し、いまの状態、その良し悪し、下に添える 1 行を持つ。
+  # 札 1 枚。見出し、いまの状態、その良し悪し、添える 1 行を持つ。
   record Card, title : String, value : String, tone : Tone, detail : String = ""
 
-  # 札の下に並べるボタン 1 つ。action は押されたときに伝える名前である。
+  # ボタン 1 つ。action は押されたときに伝える名前である。
   #
   # primary は、入と切を切り替えるボタンが入であることを塗って見せる。
   # enabled が偽のボタンは、押せない色で出す。押しても何も起きない理由を、置いたままの字で伝える。
@@ -90,7 +90,7 @@ module Dashboard
     # 導入や取り外しの結末。無ければ空にする。
     notice : String = ""
 
-  # 状態のページに出す、足の固定方向の帯。
+  # 状態のページに出す、足の固定方向の帯。足アンカーの区画の中に置く。
   #
   # degrees は保存してある向き（度）で、決めていなければ nil にする。帯の左の小さな図に使う。
   record DirectionBand,
@@ -121,6 +121,12 @@ module Dashboard
     hips : {Float64, Float64}? = nil,
     feet : {Float64, Float64}? = nil
 
+  # 状態のページの区画 1 つ。機能（高さの保護、足アンカー）ごとに、状態と操作をまとめる。
+  #
+  # card の見出しが区画の見出しになる。buttons はその機能の操作で、区画の下に並べる。
+  # direction は足の固定方向の帯で、足アンカーの区画だけが持つ。
+  record Section, card : Card, buttons : Array(Button), direction : DirectionBand? = nil
+
   # 使い方のページの図の種類。
   enum GuideFigure
     # 足の向きの固定。寝ている人、長押しするコントローラー、体の上の矢印を描く。
@@ -150,8 +156,10 @@ module Dashboard
   record Snapshot,
     # 見出しの右に出す補足。睡眠モードの状態を出す。
     note : String,
+    # どの機能にも関わる状態の札（トラッキング、睡眠モード）。区画の上に並べる。
     cards : Array(Card),
-    buttons : Array(Button),
+    # 機能ごとの区画。高さの保護、足アンカーの順に並べる。
+    sections : Array(Section),
     # ボタンを押した結末。無ければ空にする。
     notice : String,
     rows : Array(Row),
@@ -160,8 +168,6 @@ module Dashboard
     settings_bar : SettingsBar = SettingsBar.new,
     # 使い方のページに並べるタブ。空なら使い方のボタンを出さない。
     guide : Array(GuideTab) = [] of GuideTab,
-    # 足の固定方向の帯。足の向きの固定を無効にしている間は nil にする。
-    direction : DirectionBand? = nil,
     # 足の固定方向を決める画面の内容。nil の間は、その画面を出さない。
     aim : AimPage? = nil,
     # ドライバのページの内容。nil の間は、そのページも、開くボタンも出さない。

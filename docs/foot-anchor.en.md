@@ -91,7 +91,7 @@ Set the direction after you are lying the way you sleep.
 
 ### Pointing with a controller
 
-1. Press "Set direction" in the "Leg anchor direction" band of the dashboard tab
+1. Press "Set direction" in the "Leg anchor" section of the dashboard tab
 2. Press "Point with controller". The controllers vibrate once, briefly
 3. Close the dashboard and lie down the way you usually sleep. An arrow for the direction being set floats about 40 cm above your body. Tuck your chin and look toward your feet to see it. A line of light extends from each controller to where it points
 4. Hold the trigger and aim the line of light where your feet should go. While you hold it, the arrow turns to where the controller points. When you let go, the arrow stays there
@@ -117,7 +117,7 @@ The saved direction is not used while `anchor.mode` is `"freeze"`. The automatic
 
 ## Locking automatically when lying down
 
-Turning "Auto anchor" on in the band locks after you have been lying down for 30 seconds and releases 10 seconds after you sit up.
+Turning "Auto anchor" on in the "Leg anchor" section locks after you have been lying down for 30 seconds and releases 10 seconds after you sit up.
 You can leave it on, so nothing has to be done each night. It is off by default.
 
 Lying down is decided from the positions of the head and hips.
