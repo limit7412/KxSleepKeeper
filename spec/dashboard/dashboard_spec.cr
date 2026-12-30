@@ -225,10 +225,28 @@ describe Dashboard::Presenter do
     asleep.tone.should eq(Dashboard::Tone::Ok)
   end
 
-  it "高さを記憶するボタンと復元するボタンを出す" do
+  it "自動で復元の切り替え、高さの記憶、復元、記憶の削除の順にボタンを出す" do
     snapshot.buttons.map(&.action).should eq([
-      Dashboard::Presenter::ACTION_REMEMBER, Dashboard::Presenter::ACTION_RESTORE,
+      Dashboard::Presenter::ACTION_AUTO_RESTORE, Dashboard::Presenter::ACTION_REMEMBER,
+      Dashboard::Presenter::ACTION_RESTORE, Dashboard::Presenter::ACTION_FORGET,
     ])
+  end
+
+  it "自動で復元のボタンは、入のときだけ塗って出す" do
+    off = snapshot.buttons.first
+    off.label.should eq("自動で復元：切")
+    off.primary.should be_false
+
+    on = snapshot(mode: Height::Mode::Restore).buttons.first
+    on.label.should eq("自動で復元：入")
+    on.primary.should be_true
+
+    snapshot(mode: Height::Mode::Off).buttons.first.label.should eq("自動で復元：切")
+  end
+
+  it "記憶を削除するボタンは、記憶がある間だけ押せる" do
+    snapshot.buttons[3].enabled.should be_false
+    snapshot(remembered: 0.43).buttons[3].enabled.should be_true
   end
 
   it "記録は新しいものを上に、ロストの長さと高さの差を付けて出す" do
@@ -273,7 +291,15 @@ describe Dashboard::View do
     canvas.texts.should contain("HMD のトラッキング")
     canvas.texts.should contain("03:04 高さを復元しました")
     canvas.texts.should contain("ずれを記録")
-    hits.map(&.action).should eq([Dashboard::Presenter::ACTION_REMEMBER, Dashboard::Presenter::ACTION_RESTORE])
+    # 記憶が無い間、記憶を削除するボタンは押せる場所に入れない。
+    hits.map(&.action).should eq([
+      Dashboard::Presenter::ACTION_AUTO_RESTORE, Dashboard::Presenter::ACTION_REMEMBER, Dashboard::Presenter::ACTION_RESTORE,
+    ])
+  end
+
+  it "記憶があれば、記憶を削除するボタンも押せる" do
+    hits = view.render(Dashboard::RecordingCanvas.new, snapshot(remembered: 0.43))
+    hits.map(&.action).should contain(Dashboard::Presenter::ACTION_FORGET)
   end
 
   it "記録が無ければそう出す" do
@@ -345,7 +371,7 @@ describe Dashboard::Usecase do
     y = Dashboard::View::BUTTON_TOP + 10.0
     rig.overlay.clicks = [Dashboard::Click.new(x, y)]
     rig.tick(10.milliseconds)
-    rig.pressed.should eq([Dashboard::Presenter::ACTION_REMEMBER])
+    rig.pressed.should eq([Dashboard::Presenter::ACTION_AUTO_RESTORE])
   end
 
   it "ボタンの外を押されても何も伝えない" do

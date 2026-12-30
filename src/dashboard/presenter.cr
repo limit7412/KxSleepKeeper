@@ -122,7 +122,11 @@ module Dashboard
   class Presenter
     ACTION_REMEMBER = "action.remember_height"
     ACTION_RESTORE  = "action.restore_height"
-    ACTION_ANCHOR   = "action.toggle_anchor"
+    # 覚えた高さを忘れる。
+    ACTION_FORGET = "action.forget_height"
+    # 高さの「自動で復元」の入と切を切り替える。
+    ACTION_AUTO_RESTORE = "action.toggle_auto_restore"
+    ACTION_ANCHOR       = "action.toggle_anchor"
     # 「自動で固定」の入と切を切り替える。
     ACTION_AUTO_LIE = "action.toggle_auto_lie"
     # 足の固定方向を決める画面の操作。
@@ -153,9 +157,13 @@ module Dashboard
       Snapshot.new(
         note: "",
         cards: [tracking(state), height(state), anchor(state.anchor, state.driver), sleep(state.oyasumivr)].compact,
+        # 5 つ並ぶので、文言はトレイメニューのものより短くしてある。
         buttons: [
-          Button.new(t("tray.menu.remember_height"), ACTION_REMEMBER),
-          Button.new(t("tray.menu.restore_height"), ACTION_RESTORE),
+          auto_restore_button(state.mode),
+          Button.new(t("dashboard.button.remember"), ACTION_REMEMBER),
+          Button.new(t("dashboard.button.restore"), ACTION_RESTORE),
+          # 忘れるものが無い間は押せなくする。
+          Button.new(t("dashboard.button.forget"), ACTION_FORGET, enabled: !state.remembered_height.nil?),
           anchor_button(state.anchor),
         ].compact,
         notice: state.notice,
@@ -465,9 +473,15 @@ module Dashboard
       Card.new(t("dashboard.anchor.title"), value, tone, detail)
     end
 
+    # 高さの「自動で復元」の入と切。入のときは塗って、働いていることを見分けられるようにする。
+    private def auto_restore_button(mode : Height::Mode) : Button
+      on = mode.restore?
+      Button.new(t(on ? "dashboard.height.auto_on" : "dashboard.height.auto_off"), ACTION_AUTO_RESTORE, primary: on)
+    end
+
     private def anchor_button(state : AnchorState?) : Button?
       return nil unless state
-      Button.new(state.anchored ? t("tray.menu.release_anchor") : t("tray.menu.anchor"), ACTION_ANCHOR)
+      Button.new(state.anchored ? t("dashboard.button.release_anchor") : t("dashboard.button.anchor"), ACTION_ANCHOR)
     end
 
     private def sleep(status : OyasumiVR::Status) : Card

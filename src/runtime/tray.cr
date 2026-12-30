@@ -34,6 +34,7 @@ module Runtime
       ReAnchor          = 14
       InstallDriver     = 15
       RemoveDriver      = 16
+      ForgetHeight      = 17
     end
 
     # 足の向きの固定に使うドライバの登録の様子。メニューに出す項目を選ぶために持つ。
@@ -303,6 +304,8 @@ module Runtime
         # 高さの操作は HMD の位置を読むため、SteamVR につながっている間だけ選べる。
         append(menu, Command::RememberHeight, I18n.t("tray.menu.remember_height"), enabled: @steamvr_available)
         append(menu, Command::RestoreHeight, I18n.t("tray.menu.restore_height"), enabled: @steamvr_available)
+        # 忘れる操作は SteamVR を読まないので、つながっていなくても選べる。
+        append(menu, Command::ForgetHeight, I18n.t("tray.menu.forget_height"))
         separator(menu)
         # 足の向きの固定はドライバへ指示を出すので、これも SteamVR につながっている間だけ選べる。
         if @anchored

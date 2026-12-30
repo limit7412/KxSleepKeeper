@@ -826,4 +826,191 @@ describe Height::Usecase do
       driver.usecase.history.last.height_delta.should be_close(0.2, 1e-4)
     end
   end
+
+  describe "記憶した高さへの自動の復元" do
+    # 記憶した後で手で下げた高さは、ロスト前の高さには入るが、戻す先にはしない。
+    it "記憶があれば、ロスト前の高さではなく記憶したときの高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.4, 1e-4)
+      driver.repository.floor.should be_close(0.0, 1e-4)
+      driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+
+    # 寝ている間の頭の高さは、記憶したときと同じとは限らない。合わせるのは床の高さである。
+    it "記憶したときと頭の高さが違っていても、基準位置の高さを合わせる" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.head = Height::Position.new(0.0, 0.3, 0.0)
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(0.0, 1e-4)
+      driver.seen_height.should be_close(0.3, 1e-4)
+    end
+
+    it "記憶した高さと違っていても、ロストの間に変わっていなければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.42
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    it "ロストの間に変わった先が記憶した高さなら書かない" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.42
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: -0.42)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    it "観察だけの設定では、記憶した高さとの差を記録する" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Observed]
+      driver.usecase.history.last.height_delta.should be_close(0.4, 1e-4)
+      driver.repository.writes.should be_empty
+    end
+
+    it "記憶した高さとの差が上限を超えていれば書かない" do
+      driver = Driver.new(max: 0.5)
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.3
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(8.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::OutOfRange]
+      driver.repository.writes.should be_empty
+    end
+
+    it "記憶したときに基準位置を読めなければ、ロスト前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.unreadable = true
+      driver.usecase.remember.outcome.should eq Height::ManualOutcome::Remembered
+      driver.repository.unreadable = false
+      driver.usecase.remembered_zero.should be_nil
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(-0.1, 1e-4)
+    end
+  end
+
+  describe "記憶した後の SteamVR へのつなぎ直し" do
+    # つなぎ直すと、生のトラッキング空間が変わっていることがある。前の空間で覚えた基準位置は戻し先にしない。
+    it "記憶した後でつなぎ直したら、記憶した基準位置ではなくロスト前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.session = 2_i64
+      driver.repository.floor = -0.2
+      driver.warm_up
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.3, 1e-4)
+      driver.repository.floor.should be_close(-0.2, 1e-4)
+      driver.usecase.remembered_height.should_not be_nil
+    end
+
+    it "つなぎ直した後で記憶し直せば、その高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.session = 2_i64
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(0.0, 1e-4)
+    end
+  end
+
+  describe "#forget" do
+    it "記憶を消したら、自動の復元はロスト前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+      driver.usecase.forget.outcome.should eq Height::ManualOutcome::Forgotten
+      driver.usecase.remembered_height.should be_nil
+      driver.usecase.remembered_zero.should be_nil
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(-0.1, 1e-4)
+    end
+
+    it "記憶を消したら、手動の復元は記憶した高さを使わない" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+      driver.usecase.remember
+      driver.usecase.forget
+
+      driver.usecase.restore.outcome.should eq Height::ManualOutcome::NothingRemembered
+    end
+
+    it "記憶が無ければ、消すものが無いと返す" do
+      driver = Driver.new
+      driver.usecase.forget.outcome.should eq Height::ManualOutcome::NothingToForget
+    end
+
+    it "SteamVR につながっていなくても消せる" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+      driver.repository.available = false
+
+      driver.usecase.forget.outcome.should eq Height::ManualOutcome::Forgotten
+    end
+  end
 end

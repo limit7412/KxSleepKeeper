@@ -12,6 +12,7 @@ module Height
   # 3. 復帰したら、設定の時間だけ待ってから基準位置を読む。ロストが MIN_LOST に満たなければ、判定せずに 1 へ戻る。
   # 4. 高さの差が下限と上限の間にあれば、差の分だけ基準位置を戻す。
   #    ただし、ロストの前後で基準位置が滑らかに動いていたら、利用者の操作と見て戻さない。
+  #    高さを記憶してあれば、戻す先はロスト前の高さではなく、記憶したときの基準位置の高さにする。
   # 5. 戻した後にもう一度読み、戻っていなければ回数の上限まで繰り返す。
   #
   # 書き直すかどうかは基準位置の変化だけで決め、HMD の位置では決めない。
@@ -28,6 +29,11 @@ module Height
   # 判定の根拠にした記録は 1 晩ぶんで、読み直しで替わった例はその中に無い。1 拍で替わるというのは推定である。
   #
   # HMD の位置も溜めるが、使うのは手動で戻すときの戻し先とログだけである。
+  #
+  # 記憶は 2 つの値を持つ。HMD の高さと、そのときの基準位置である。
+  # 手動で戻すときは HMD の高さを合わせ、自動で戻すときは基準位置の高さを合わせる。
+  # 自動の判定は寝ている間に走り、そのときの頭の高さは記憶したときと同じとは限らない。
+  # HMD の高さを合わせると、姿勢の違いまで床の高さへ持ち込むことになる。
   #
   # 判断に使う時間と回数のうち、設定に出していないものは定数として持つ。
   class Usecase
@@ -111,8 +117,11 @@ module Height
     getter settings : Settings
     # 新しいものを末尾に置く。
     getter history : Array(Record) = [] of Record
-    # 手動で覚えた高さ。
+    # 手動で覚えた HMD の高さ。手動で戻すときの戻し先に使う。
     getter remembered_height : Float64?
+    # 高さを覚えたときの基準位置。自動で戻すときの戻し先に使う。
+    # 覚えたときに基準位置を読めなかったら nil のままで、自動の判定はロスト前の高さへ戻す。
+    getter remembered_zero : ZeroPose?
     # 測り始めてからトラッキングを失った回数。
     # MIN_LOST に満たないものと、落ち着く前に失い直したぶんは数えない。
     getter lost_count : Int32 = 0
@@ -203,6 +212,8 @@ module Height
       @moved_before = false
       # 復帰してからの基準位置の動き。
       @motion = Motion.new
+      # 高さを覚えたときの、SteamVR への接続の番号。
+      @remembered_session = 0_i64
       # 直近のロストの前にあった高さ。手動で戻すときの戻し先に使う。
       @last_baseline_height = nil.as(Float64?)
     end
@@ -254,8 +265,26 @@ module Height
 
       height = sample.position.y
       @remembered_height = height
-      Log.info { "今の高さを覚えた: #{signed(height)} m" }
+      # 使えない値は覚えない。覚えると、自動の判定がその値へ向けて書き直す。
+      zero = @repository.zero_pose
+      @remembered_zero = zero && zero.plausible? ? zero : nil
+      @remembered_session = @repository.session
+      Log.info { "今の高さを覚えた: #{signed(height)} m、基準位置 #{@remembered_zero || "読めなかった"}" }
       ManualResult.new(ManualOutcome::Remembered, height)
+    end
+
+    # 覚えた高さを忘れる。
+    #
+    # 以後、自動の判定はロスト前の高さへ戻し、手動の操作は直近のロストの前にあった高さへ戻す。
+    # 進行中の判定は打ち切らない。戻す先は判定のたびに決めるので、次の判定から忘れた後の動きになる。
+    def forget : ManualResult
+      return ManualResult.new(ManualOutcome::NothingToForget) unless @remembered_height || @remembered_zero
+
+      @remembered_height = nil
+      @remembered_zero = nil
+      @remembered_session = 0_i64
+      Log.info { "覚えた高さを忘れた" }
+      ManualResult.new(ManualOutcome::Forgotten)
     end
 
     # 覚えた高さへ戻す。覚えていなければ、直近のロストの前にあった高さへ戻す。
@@ -473,19 +502,32 @@ module Height
       return unless recent.all? { |pose| pose.lift_from(current).abs < STABLE_EPSILON }
 
       # 原点が上がると低く見える。記録と書き直しは、見える高さの向きで扱う。
-      delta = -current.lift_from(baseline)
+      # change はロストの間に変わった量、delta は戻す先との差である。記憶が無ければ 2 つは同じ値になる。
+      change = -current.lift_from(baseline)
       horizontal = current.horizontal_distance_from(baseline)
+      goal = remembered_goal
+      delta = goal ? -current.lift_from(goal) : change
 
-      if delta.abs < @settings.min_correction
+      # 書き直す前は、ロストの間に変わったかを見る。記憶した高さと違っていても、変わっていなければ書かない。
+      # トラッキングできている間の変化は、利用者の操作として受け入れてある。
+      # 書き直した後の確認では、戻す先に届いたかを見る。
+      if (@attempts == 0 ? change : delta).abs < @settings.min_correction
         # 書き直した後の確認で戻っていた場合は、書き直したときに記録してある。
-        finish(Outcome::Unchanged, delta, horizontal) if @attempts == 0
+        finish(Outcome::Unchanged, change, horizontal) if @attempts == 0
         @phase = Phase::Tracking
         return
       end
 
       # 利用者が動かした高さは、設定に依らず戻さない。観察だけの設定でも、ずれとは記録しない。
       if @moved_before || @motion.gradual?
-        finish(Outcome::Moved, delta, horizontal)
+        finish(Outcome::Moved, change, horizontal)
+        return
+      end
+
+      # ロストの間に変わったが、変わった先が記憶した高さだった。書き直すものが無い。
+      if delta.abs < @settings.min_correction
+        Log.info { "ロストの間に基準位置による高さが #{signed(change)} m 変わったが、記憶した高さとの差は下限に満たない" }
+        finish(Outcome::Unchanged, delta, horizontal)
         return
       end
 
@@ -518,6 +560,16 @@ module Height
       add_record(Outcome::Corrected, delta, horizontal)
       # 書き直した結果を確かめるため、もう一度落ち着くのを待つ。
       wait_for_settle(now)
+    end
+
+    # 自動で戻すときの戻し先にする、記憶した基準位置。使えなければ nil を返し、ロスト前の高さへ戻す。
+    #
+    # 記憶した後で SteamVR へつなぎ直していたら使わない。
+    # 再起動やルームセットアップのやり直しで、生のトラッキング空間が変わっていることがある。
+    # 変わる前の空間で覚えた基準位置へ合わせると、床を誤った高さへ書き直す。
+    # HMD の高さの記憶は残す。スタンディング空間での値なので、手動の復元にはそのまま使える。
+    private def remembered_goal : ZeroPose?
+      @remembered_zero if @remembered_session == @repository.session
     end
 
     # このロストについての判定を終え、位置を溜める段階へ戻る。

@@ -986,6 +986,8 @@ module KxSleepKeeper
         notify_height(@height.remember)
       in .restore_height?
         notify_height(@height.restore)
+      in .forget_height?
+        notify_height(@height.forget)
       in .toggle_anchor?
         @anchor.toggle
       in .re_anchor?
@@ -1045,6 +1047,10 @@ module KxSleepKeeper
           {"notify.height_not_tracked.title", "notify.height_not_tracked.body"}
         in .nothing_remembered?
           {"notify.height_nothing_remembered.title", "notify.height_nothing_remembered.body"}
+        in .forgotten?
+          {"notify.height_forgotten.title", "notify.height_forgotten.body"}
+        in .nothing_to_forget?
+          {"notify.height_nothing_to_forget.title", "notify.height_nothing_to_forget.body"}
         in .out_of_range?
           {"notify.height_out_of_range.title", "notify.height_out_of_range.body"}
         in .write_failed?
@@ -1338,7 +1344,7 @@ module KxSleepKeeper
     private def confirm_steer : Nil
       degrees = @aim.degrees
       @steer.stop
-      unless save_anchor(&.with_anchor_direction(degrees))
+      unless save_setting(&.with_anchor_direction(degrees))
         @haptics.play(Input::PATTERN_FAILED)
         return
       end
@@ -1487,10 +1493,18 @@ module KxSleepKeeper
         case @dashboard_actions.shift
         when Dashboard::Presenter::ACTION_REMEMBER then handle(Runtime::Tray::Command::RememberHeight)
         when Dashboard::Presenter::ACTION_RESTORE  then handle(Runtime::Tray::Command::RestoreHeight)
+        when Dashboard::Presenter::ACTION_FORGET   then handle(Runtime::Tray::Command::ForgetHeight)
         when Dashboard::Presenter::ACTION_ANCHOR   then handle(Runtime::Tray::Command::ToggleAnchor)
+        when Dashboard::Presenter::ACTION_AUTO_RESTORE
+          # 入でなければ入にする。オフにしてあった場合も、押した人が求めているのは自動の復元である。
+          # 切にするときは「記録のみ」へ戻す。ずれの記録は、切にしている間も判定の値を見直す材料になる。
+          enabled = !@height.settings.mode.restore?
+          if save_setting(&.with_height_mode(enabled ? "restore" : "observe"))
+            note(Runtime::I18n.t(auto_restore_notice(enabled)))
+          end
         when Dashboard::Presenter::ACTION_AUTO_LIE
           enabled = !@config.current.anchor.auto_lie
-          if save_anchor(&.with_anchor_auto_lie(enabled))
+          if save_setting(&.with_anchor_auto_lie(enabled))
             note(Runtime::I18n.t(enabled ? "dashboard.direction.auto_turned_on" : "dashboard.direction.auto_turned_off"))
           end
         when Dashboard::Presenter::ACTION_DRIVER_INSTALL  then handle(Runtime::Tray::Command::InstallDriver)
@@ -1508,7 +1522,7 @@ module KxSleepKeeper
         when Dashboard::Presenter::ACTION_AIM_SAVE
           degrees = @aim.degrees
           @steer.stop
-          if save_anchor(&.with_anchor_direction(degrees))
+          if save_setting(&.with_anchor_direction(degrees))
             note(Runtime::I18n.t("dashboard.direction.saved_notice", {"value" => Dashboard::Presenter.degrees(degrees)}))
           end
         end
@@ -1523,13 +1537,23 @@ module KxSleepKeeper
       @dashboard_failed = true
     end
 
+    # 「自動で復元」を切り替えた結末の文。
+    #
+    # 入にしても、睡眠モードに連動させている間は、睡眠モードに入るまで戻さない。
+    # それを添えないと、入にしたのに戻らないように見える。
+    private def auto_restore_notice(enabled : Bool) : String
+      return "dashboard.height.auto_turned_off" unless enabled
+
+      @oyasumivr.enabled? ? "dashboard.height.auto_turned_on_sleep" : "dashboard.height.auto_turned_on"
+    end
+
     # 状態のページの 1 行へ、時刻を付けて結末を出す。
     private def note(text : String) : Nil
       @height_notice = "#{Time.local.to_s("%H:%M")} #{text}"
     end
 
-    # 足の固定方向の設定を書く。書けたかを返し、書けなかった理由は状態のページの 1 行へ出す。
-    private def save_anchor(& : ::Config::Root -> ::Config::Root) : Bool
+    # 状態のページのボタンで変える設定を書く。書けたかを返し、書けなかった理由は状態のページの 1 行へ出す。
+    private def save_setting(& : ::Config::Root -> ::Config::Root) : Bool
       # 設定を書く役目を別のプロセスへ渡した後は書かない。
       if @config_handed_over
         note(Runtime::I18n.t("dashboard.settings.updating"))
@@ -1547,13 +1571,13 @@ module KxSleepKeeper
         @config.save(yield @config.current)
       rescue exception
         # 権限や容量の不足で書けなかった。タブは止めずに、書けなかったことを 1 行へ出す。
-        Log.error(exception: exception) { "足の固定方向の設定を保存できなかった" }
+        Log.error(exception: exception) { "状態のページからの設定を保存できなかった" }
         note(Runtime::I18n.t("dashboard.settings.cannot_save"))
         return false
       end
       return true if errors.empty?
 
-      Log.error { "足の固定方向の設定を保存できなかった: #{errors.join(" / ")}" }
+      Log.error { "状態のページからの設定を保存できなかった: #{errors.join(" / ")}" }
       note(Runtime::I18n.t("dashboard.settings.cannot_save"))
       false
     end

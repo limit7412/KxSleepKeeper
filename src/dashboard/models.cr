@@ -19,7 +19,10 @@ module Dashboard
   record Card, title : String, value : String, tone : Tone, detail : String = ""
 
   # 札の下に並べるボタン 1 つ。action は押されたときに伝える名前である。
-  record Button, label : String, action : String
+  #
+  # primary は、入と切を切り替えるボタンが入であることを塗って見せる。
+  # enabled が偽のボタンは、押せない色で出す。押しても何も起きない理由を、置いたままの字で伝える。
+  record Button, label : String, action : String, primary : Bool = false, enabled : Bool = true
 
   # 直近の記録の 1 行。label は記録の種類を表す短い文字列である。
   record Row, at : Time, label : String, label_tone : Tone, text : String

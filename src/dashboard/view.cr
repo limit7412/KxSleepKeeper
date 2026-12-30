@@ -38,6 +38,8 @@ module Dashboard
     BUTTON_TOP = CARD_TOP + CARD_H + 16.0
     BUTTON_H   = 56.0
     BUTTON_GAP = 12.0
+    # ボタンの縁から字までの余白。
+    BUTTON_PADDING = 10.0
 
     # ボタンを押した結末を出す行の中心。
     NOTICE_Y = BUTTON_TOP + BUTTON_H + 22.0
@@ -159,8 +161,12 @@ module Dashboard
         width = (WIDTH - MARGIN * 2 - BUTTON_GAP * (count - 1)) / count
         snapshot.buttons.each_with_index do |button, index|
           x = MARGIN + (width + BUTTON_GAP) * index
-          WIDGETS.button(canvas, x, BUTTON_TOP, width, BUTTON_H, button.label)
-          hits << Hit.new(x, BUTTON_TOP, width, BUTTON_H, button.action)
+          # 字はボタンの幅へ収める。並べる数が増えると、長い文言は既定の大きさでは入らない。
+          label, size = fit(canvas, button.label, BODY_SIZE, width - BUTTON_PADDING * 2)
+          WIDGETS.button(
+            canvas, x, BUTTON_TOP, width, BUTTON_H, label,
+            enabled: button.enabled, primary: button.primary, size: size)
+          hits << Hit.new(x, BUTTON_TOP, width, BUTTON_H, button.action) if button.enabled
         end
       end
       return if snapshot.notice.empty?
