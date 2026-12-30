@@ -15,7 +15,13 @@ You can check the following without taking off the HMD.
 - The OyasumiVR sleep mode
 - Recent records (how long tracking was lost, the height difference, and what was done)
 
-The tab has "Remember current height" and "Restore height now" buttons, which do the same as the tray menu.
+Below the cards is a row of buttons for the height.
+
+- "Auto restore" turns the automatic height restore on and off. It is filled while on. Pressing it saves to the config file right away. Turning it off sets the mode to "Record only"
+- "Remember height" and "Restore now" do the same as "Remember current height" and "Restore height now" in the tray menu
+- "Forget height" clears the remembered height. It cannot be pressed while nothing is remembered
+
+How the remembered height is used is described in [Height protection](height.en.md).
 
 If you do not want the tab, turn off "Show this tab in the SteamVR dashboard" under General in the settings and save.
 To bring the tab back afterwards, set `dashboard.enabled` to `true` in the config file and choose "Reload config" in the tray menu.

@@ -77,6 +77,13 @@ describe Config::Usecase do
       root.with_anchor_direction(nil).anchor.direction_deg.should be_nil
     end
 
+    it "高さの保護の動かし方だけを差し替えられる" do
+      root = Config::Root.default.with_anchor_auto_lie(true).with_height_mode("restore")
+      root.height.mode.should eq "restore"
+      root.anchor.auto_lie.should be_true
+      Config::Root.default.height.mode.should eq "observe"
+    end
+
     it "矢印の秒数は 0 を通し、負の値と長すぎる値は通さない" do
       root = Config::Root.default
       root.anchor.marker_seconds = 0.0

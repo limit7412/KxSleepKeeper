@@ -197,6 +197,10 @@ module Height
     NotTracked
     # 戻す先の高さをまだ持っていない。
     NothingRemembered
+    # 覚えた高さを忘れた。
+    Forgotten
+    # 忘れる高さを持っていなかった。
+    NothingToForget
     # ずれが上限を超えていた。
     OutOfRange
     # 基準位置を読めなかったか、書けなかった。

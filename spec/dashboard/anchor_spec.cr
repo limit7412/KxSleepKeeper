@@ -52,7 +52,7 @@ describe Dashboard::Presenter do
 
   it "ボタンの文言を、固定しているかどうかで変える" do
     snapshot(anchor).buttons.last.label.should eq "足の向きを固定"
-    snapshot(anchor(anchored: true)).buttons.last.label.should eq "足の向きの固定を解除"
+    snapshot(anchor(anchored: true)).buttons.last.label.should eq "足の固定を解除"
     snapshot(anchor).buttons.last.action.should eq Dashboard::Presenter::ACTION_ANCHOR
   end
 end

@@ -21,7 +21,8 @@ Losses shorter than 1 second are not judged.
 
 By default it only records the shift and rewrites nothing.
 The record is written to the current day's log in the log folder.
-To restore the original height, set `height.mode` to `"restore"` in the config file and choose "Reload config" in the tray menu.
+To restore the original height, press the "Auto restore" button in the dashboard tab to turn it on.
+Setting `height.mode` to `"restore"` in the config file and choosing "Reload config" in the tray menu does the same.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -51,11 +52,25 @@ While sleep mode is off, or while OyasumiVR cannot be found, the shift is only r
 
 OyasumiVR must run on the same PC. KxSleepKeeper only reads the sleep mode and never changes it.
 
-## Remembering and restoring by hand
+## Remembering a height, and restoring by hand
 
 You can also restore the height by hand from the tray menu.
 "Remember current height" stores the current HMD height, and "Restore height now" returns to it.
 If nothing has been remembered, it returns to the height just before tracking was last lost.
 The manual actions work regardless of `height.mode` and the sleep mode.
+
+The remembered height is also the target of the automatic restore.
+While a height is remembered, the automatic restore returns to the height at the time it was remembered, not to the height before tracking was lost.
+Only the target changes. The decision whether to restore stays the same.
+It restores only when the height of the reference position changed while tracking was lost, and a height you moved by hand after remembering is not undone on its own.
+
+The manual and the automatic restore match different things.
+The manual restore matches the HMD height to the remembered value, because the person pressing it can take the same posture as when it was remembered.
+The automatic restore matches the height of the reference position, that is, the floor, to the value at the time it was remembered.
+The head is not necessarily at the same height during sleep, and matching the HMD height would shift the floor by the difference in posture.
+
+"Forget remembered height" clears the remembered height.
+After that, the automatic restore returns to the height before tracking was lost, and the manual restore returns to the height just before tracking was last lost.
+The remembered height is lost when KxSleepKeeper exits.
 
 The same actions are available in the dashboard tab. The tab and the notifications shown when the height is restored are described in [Display and notifications inside the HMD](in-hmd.en.md).

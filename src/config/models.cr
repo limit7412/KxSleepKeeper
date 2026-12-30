@@ -259,6 +259,13 @@ module Config
       copy
     end
 
+    # 高さの保護の動かし方だけを差し替えた新しいスナップショットを返す。
+    def with_height_mode(mode : String) : Root
+      copy = dup_snapshot
+      copy.height.mode = mode
+      copy
+    end
+
     # 知らせ済みの版の記録だけを差し替えた新しいスナップショットを返す。
     def with_update_notified(tag : String) : Root
       copy = dup_snapshot
