@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="KxSleepKeeper">
+  <!-- 三日月。形と色は src/dashboard/icon.cr、tools/generate_icon.py と揃える。 -->
+  <rect x="15.36" y="15.36" width="225.28" height="225.28" rx="51.2" fill="#1f232b"/>
+  <path fill="#5aa9ff" d="M199.02 157.22A76.80 76.80 0 1 1 117.97 51.86A66.56 66.56 0 0 0 199.02 157.22Z"/>
+</svg>
