@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" alt="KxSleepKeeper のロゴ" width="96" height="96">
+
 # KxSleepKeeper
 
 日本語 | [English](README.en.md)
