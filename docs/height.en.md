@@ -72,5 +72,6 @@ The head is not necessarily at the same height during sleep, and matching the HM
 "Forget remembered height" clears the remembered height.
 After that, the automatic restore returns to the height before tracking was lost, and the manual restore returns to the height just before tracking was last lost.
 The remembered height is lost when KxSleepKeeper exits.
+If SteamVR was restarted after remembering, the automatic restore does not use the remembered height and returns to the height before tracking was lost. Remember the height again to use it.
 
 The same actions are available in the dashboard tab. The tab and the notifications shown when the height is restored are described in [Display and notifications inside the HMD](in-hmd.en.md).
