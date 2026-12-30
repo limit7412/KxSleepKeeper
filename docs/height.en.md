@@ -24,6 +24,10 @@ The record is written to the current day's log in the log folder.
 To restore the original height, press the "Auto restore" button in the dashboard tab to turn it on.
 Setting `height.mode` to `"restore"` in the config file and choosing "Reload config" in the tray menu does the same.
 
+The default only records because the automatic restore has not been verified on real hardware yet.
+No case of the height shifting by itself has been recorded so far.
+In record-only use during sleep, the current detection has not mistaken a tracking loss for a height shift.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `height.mode` | `"observe"` | `"off"` does nothing. `"observe"` only records. `"restore"` restores the height |

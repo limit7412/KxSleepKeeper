@@ -13,6 +13,7 @@ You can check the following without taking off the HMD.
 - HMD tracking state and how many times tracking was lost
 - The height protection mode and the remembered height
 - The OyasumiVR sleep mode
+- The state of the foot direction lock and the saved direction
 - Recent records (how long tracking was lost, the height difference, and what was done)
 
 The page has cards at the top and one section per feature below them.

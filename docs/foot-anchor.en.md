@@ -8,9 +8,9 @@ KxSleepKeeper remembers the direction at the moment you lock it, and rotates the
 Poses can only be rewritten inside the SteamVR process, so this feature uses a SteamVR driver.
 Without the driver, everything else keeps working and only the lock reports "The driver is not responding".
 
-**This feature has never been run on a real SteamVR setup.**
 The driver is loaded into SteamVR itself (vrserver), so a defect can affect all of SteamVR.
-Try it while you are awake, not right before sleeping.
+Loading the driver and the manual lock have been verified on two setups: an HMD tracked by Lighthouse base stations, and a Steam Frame. Both ran together with Standable.
+On any other setup, try it for the first time while you are awake, not right before sleeping.
 See "Removing the driver" for how to recover if SteamVR stops starting.
 
 ## Installing the driver
@@ -129,7 +129,8 @@ While it is on, lying down for 30 seconds locks even if you do not intend to sle
 If you want to move your legs while lying down to talk or watch something, turn it off or release with the long press.
 After a manual release, it does not lock again automatically until you sit up and lie down again.
 
-These angles and times are provisional values chosen without recordings from real hardware.
+The angles and times were chosen to fit one night of recordings during sleep. The horizontal distance is a provisional value chosen without recordings.
+A whole night with these values has not been verified yet.
 
 ## Settings
 
