@@ -194,10 +194,17 @@ end
 describe Dashboard::Presenter do
   before_each { Runtime::I18n.locale = "ja" }
 
-  it "トラッキング、高さの保護、睡眠モードの順に札を出す" do
+  it "上の札には、トラッキングと睡眠モードを出す" do
     cards = snapshot.cards
-    cards.map(&.title).should eq(["HMD のトラッキング", "高さの保護", "睡眠モード"])
-    cards.map(&.value).should eq(["正常", "記録のみ", "連携オフ"])
+    cards.map(&.title).should eq(["HMD のトラッキング", "睡眠モード"])
+    cards.map(&.value).should eq(["正常", "連携オフ"])
+  end
+
+  it "足アンカーを無効にしている間は、高さの保護の区画だけを出す" do
+    sections = snapshot.sections
+    sections.map(&.card.title).should eq(["高さの保護"])
+    sections[0].card.value.should eq("記録のみ")
+    sections[0].direction.should be_nil
   end
 
   it "トラッキングを失っている間は、注意の色でそう出す" do
@@ -208,45 +215,45 @@ describe Dashboard::Presenter do
   end
 
   it "記憶した高さがあれば、高さの保護の札に出す" do
-    snapshot.cards[1].detail.should eq("高さは未記憶")
-    snapshot(remembered: 0.4321).cards[1].detail.should eq("記憶した高さ 0.43 m")
+    height_section(snapshot).card.detail.should eq("高さは未記憶")
+    height_section(snapshot(remembered: 0.4321)).card.detail.should eq("記憶した高さ 0.43 m")
   end
 
   it "自動で復元する設定は、働いている色で出す" do
-    card = snapshot(mode: Height::Mode::Restore).cards[1]
+    card = height_section(snapshot(mode: Height::Mode::Restore)).card
     card.value.should eq("自動で復元")
     card.tone.should eq(Dashboard::Tone::Ok)
   end
 
   it "OyasumiVR を見つけていないことと、睡眠中であることを出す" do
-    snapshot(oyasumivr: OyasumiVR::Status::NotFound).cards[2].tone.should eq(Dashboard::Tone::Warn)
-    asleep = snapshot(oyasumivr: OyasumiVR::Status::Asleep).cards[2]
+    snapshot(oyasumivr: OyasumiVR::Status::NotFound).cards[1].tone.should eq(Dashboard::Tone::Warn)
+    asleep = snapshot(oyasumivr: OyasumiVR::Status::Asleep).cards[1]
     asleep.value.should eq("睡眠中")
     asleep.tone.should eq(Dashboard::Tone::Ok)
   end
 
-  it "自動で復元の切り替え、高さの記憶、復元、記憶の削除の順にボタンを出す" do
-    snapshot.buttons.map(&.action).should eq([
+  it "高さの保護の区画に、自動で復元の切り替え、高さの記憶、復元、記憶の削除の順にボタンを出す" do
+    height_section(snapshot).buttons.map(&.action).should eq([
       Dashboard::Presenter::ACTION_AUTO_RESTORE, Dashboard::Presenter::ACTION_REMEMBER,
       Dashboard::Presenter::ACTION_RESTORE, Dashboard::Presenter::ACTION_FORGET,
     ])
   end
 
   it "自動で復元のボタンは、入のときだけ塗って出す" do
-    off = snapshot.buttons.first
+    off = height_section(snapshot).buttons.first
     off.label.should eq("自動で復元：切")
     off.primary.should be_false
 
-    on = snapshot(mode: Height::Mode::Restore).buttons.first
+    on = height_section(snapshot(mode: Height::Mode::Restore)).buttons.first
     on.label.should eq("自動で復元：入")
     on.primary.should be_true
 
-    snapshot(mode: Height::Mode::Off).buttons.first.label.should eq("自動で復元：切")
+    height_section(snapshot(mode: Height::Mode::Off)).buttons.first.label.should eq("自動で復元：切")
   end
 
   it "記憶を削除するボタンは、記憶がある間だけ押せる" do
-    snapshot.buttons[3].enabled.should be_false
-    snapshot(remembered: 0.43).buttons[3].enabled.should be_true
+    height_section(snapshot).buttons[3].enabled.should be_false
+    height_section(snapshot(remembered: 0.43)).buttons[3].enabled.should be_true
   end
 
   it "記録は新しいものを上に、ロストの長さと高さの差を付けて出す" do
@@ -275,8 +282,9 @@ describe Dashboard::Presenter do
   it "英語でも、どの文言も引ける" do
     Runtime::I18n.locale = "en"
     result = snapshot(history: Height::Outcome.values.map { |outcome| entry(outcome) }, remembered: 1.0)
-    texts = result.cards.flat_map { |card| [card.title, card.value, card.detail] } +
-            result.buttons.map(&.label) + result.rows.flat_map { |row| [row.label, row.text] }
+    cards = result.cards + result.sections.map(&.card)
+    texts = cards.flat_map { |card| [card.title, card.value, card.detail] } +
+            result.sections.flat_map(&.buttons).map(&.label) + result.rows.flat_map { |row| [row.label, row.text] }
     texts.each { |text| text.should_not match(/\A(dashboard|tray)\./) }
   end
 end
@@ -284,11 +292,12 @@ end
 describe Dashboard::View do
   before_each { Runtime::I18n.locale = "ja" }
 
-  it "札、ボタン、記録を描き、ボタンの場所を返す" do
+  it "札、区画、記録を描き、ボタンの場所を返す" do
     canvas = Dashboard::RecordingCanvas.new
     hits = view.render(canvas, snapshot(notice: "03:04 高さを復元しました", history: [entry(Height::Outcome::Observed)]))
     canvas.texts.should contain("KxSleepKeeper")
     canvas.texts.should contain("HMD のトラッキング")
+    canvas.texts.should contain("高さの保護")
     canvas.texts.should contain("03:04 高さを復元しました")
     canvas.texts.should contain("ずれを記録")
     # 記憶が無い間、記憶を削除するボタンは押せる場所に入れない。
@@ -367,10 +376,7 @@ describe Dashboard::Usecase do
   it "ボタンが押されたら、その操作を伝える" do
     rig = Rig.new(snapshot)
     rig.tick
-    x = Dashboard::View::MARGIN + 10.0
-    y = Dashboard::View::BUTTON_TOP + 10.0
-    rig.overlay.clicks = [Dashboard::Click.new(x, y)]
-    rig.tick(10.milliseconds)
+    rig.click(*button_at(rig.snapshot, Dashboard::Presenter::ACTION_AUTO_RESTORE))
     rig.pressed.should eq([Dashboard::Presenter::ACTION_AUTO_RESTORE])
   end
 
@@ -667,6 +673,17 @@ describe "Dashboard の使い方のページ" do
   end
 end
 
+# 高さの保護の区画。先頭に並ぶ。
+private def height_section(shown : Dashboard::Snapshot) : Dashboard::Section
+  shown.sections[0]
+end
+
+# 状態のページで、その行動を持つボタンの中心。
+private def button_at(shown : Dashboard::Snapshot, action : String)
+  hit = view.render(Dashboard::RecordingCanvas.new, shown).find! { |candidate| candidate.action == action }
+  {hit.x + hit.w / 2, hit.y + hit.h / 2}
+end
+
 # 足の固定方向の帯と、向きを決める画面を持つ内容。
 private def with_direction(
   saved : Float64? = 30.0, auto_lie = false, mode = Anchor::Mode::Direction, anchored = false,
@@ -691,10 +708,11 @@ private def lying_body(heading = 0.0)
   )
 end
 
-private def band_button(index : Int32)
-  right = Dashboard::View::WIDTH - Dashboard::View::MARGIN - 18.0
-  x = right - Dashboard::View::BAND_BUTTON_W * (1.5 - index) - Dashboard::View::BAND_BUTTON_GAP * (1 - index)
-  {x, Dashboard::View::BAND_TOP + Dashboard::View::BAND_H / 2}
+# 足アンカーの区画のボタンの段で、左から index 番目のボタンの中心。
+private def foot_button(index : Int32)
+  hits = view.render(Dashboard::RecordingCanvas.new, with_direction(aim: nil))
+  anchor = hits.find! { |hit| hit.action == Dashboard::Presenter::ACTION_ANCHOR }
+  {anchor.x + (anchor.w + Dashboard::View::BUTTON_GAP) * index + anchor.w / 2, anchor.y + anchor.h / 2}
 end
 
 describe Dashboard::Aim do
@@ -760,7 +778,7 @@ describe "Dashboard の足の固定方向" do
   after_each { Runtime::I18n.locale = Runtime::I18n::DEFAULT_LOCALE }
 
   it "足アンカーを無効にしている間は、帯を出さない" do
-    snapshot.direction.should be_nil
+    snapshot.sections.any?(&.direction).should be_false
     canvas = Dashboard::RecordingCanvas.new
     hits = view.render(canvas, snapshot)
     canvas.texts.should_not contain("足の固定方向")
@@ -768,28 +786,46 @@ describe "Dashboard の足の固定方向" do
   end
 
   it "帯に、保存してある向きと、自動で固定の入と切を出す" do
-    band = with_direction(saved: 30.0, auto_lie: true).direction.not_nil!
+    band = with_direction(saved: 30.0, auto_lie: true).sections[1].direction.not_nil!
     band.value.should eq "設定済み（+30°）"
     band.detail.should eq "横になるとこの向きで固定し、起きると解除します"
     band.auto_label.should eq "自動で固定：入"
     band.auto_on.should be_true
 
-    band = with_direction(saved: nil, auto_lie: false).direction.not_nil!
+    band = with_direction(saved: nil, auto_lie: false).sections[1].direction.not_nil!
     band.value.should eq "未設定"
     band.auto_label.should eq "自動で固定：切"
     band.degrees.should be_nil
   end
 
   it "完全固定の間は、決めた向きを使わないことを出す" do
-    band = with_direction(mode: Anchor::Mode::Freeze).direction.not_nil!
+    band = with_direction(mode: Anchor::Mode::Freeze).sections[1].direction.not_nil!
     band.detail.should eq "固定の方式が「完全固定」の間は、固定方向も自動の固定も使いません"
   end
 
   it "自動で固定が入で、まだ固定していない間は、札に待機中と出す" do
-    card = with_direction(auto_lie: true).cards[2]
+    card = with_direction(auto_lie: true).sections[1].card
     card.value.should eq "待機中"
     card.detail.should eq "横になると固定"
-    with_direction(auto_lie: true, anchored: true).cards[2].value.should eq "固定中"
+    with_direction(auto_lie: true, anchored: true).sections[1].card.value.should eq "固定中"
+  end
+
+  it "足アンカーの区画は、高さの保護の区画の右に並べ、ボタンを 1 段に出す" do
+    canvas = Dashboard::RecordingCanvas.new
+    hits = view.render(canvas, with_direction)
+    canvas.texts.should contain("足アンカー")
+    canvas.texts.should contain("足の固定方向")
+    height = hits.select { |hit| hit.action == Dashboard::Presenter::ACTION_REMEMBER || hit.action == Dashboard::Presenter::ACTION_RESTORE }
+    foot = hits.select { |hit| hit.y >= Dashboard::View::SECTION_TOP && hit.x > height.max_of { |hit| hit.x + hit.w } }
+    foot.map(&.action).should eq([
+      Dashboard::Presenter::ACTION_ANCHOR, Dashboard::Presenter::ACTION_AUTO_LIE, Dashboard::View::ACTION_OPEN_DIRECTION,
+    ])
+    foot.map(&.y).uniq!.size.should eq 1
+    # どの区画でも、ボタンは同じ幅になる。
+    hits.select { |hit| hit.y >= Dashboard::View::SECTION_TOP }.map(&.w.round(3)).uniq!.size.should eq 1
+    # 区画はどちらも同じ高さに収める。
+    bottom = Dashboard::View::SECTION_TOP + Dashboard::View::SECTION_H
+    hits.select { |hit| hit.y >= Dashboard::View::SECTION_TOP }.map { |hit| hit.y + hit.h }.max.should be_close(bottom, 1e-6)
   end
 
   it "帯を出しても、記録を 2 行は描く" do
@@ -802,10 +838,10 @@ describe "Dashboard の足の固定方向" do
     canvas.texts.count("ずれを記録").should eq 2
   end
 
-  it "帯のボタンを押すと、自動で固定の切り替えを伝える" do
+  it "自動で固定のボタンを押すと、切り替えを伝える" do
     rig = Rig.new(with_direction)
     rig.tick
-    rig.click(*band_button(0))
+    rig.click(*foot_button(1))
     rig.pressed.should eq([Dashboard::Presenter::ACTION_AUTO_LIE])
     rig.usecase.page.should eq(Dashboard::Page::Status)
   end
@@ -814,7 +850,7 @@ describe "Dashboard の足の固定方向" do
     rig = Rig.new(with_direction)
     rig.tick
     rig.usecase.aiming?.should be_false
-    rig.click(*band_button(1))
+    rig.click(*foot_button(2))
     rig.usecase.page.should eq(Dashboard::Page::Direction)
     rig.usecase.aiming?.should be_true
     rig.pressed.should eq([Dashboard::View::ACTION_OPEN_DIRECTION])
@@ -823,7 +859,7 @@ describe "Dashboard の足の固定方向" do
   it "向きを決める画面の内容が無ければ、開くボタンを押せない" do
     rig = Rig.new(with_direction(aim: nil))
     rig.tick
-    rig.click(*band_button(1))
+    rig.click(*foot_button(2))
     rig.usecase.page.should eq(Dashboard::Page::Status)
     rig.pressed.should be_empty
   end
@@ -899,7 +935,7 @@ describe "Dashboard の足の固定方向" do
   it "英語でも、帯と画面の文言を引ける" do
     Runtime::I18n.locale = "en"
     shown = with_direction(auto_lie: true)
-    shown.direction.not_nil!.auto_label.should eq "Auto anchor: On"
+    shown.sections[1].direction.not_nil!.auto_label.should eq "Auto anchor: On"
     canvas = Dashboard::RecordingCanvas.new
     view.render(canvas, shown, Dashboard::Page::Direction)
     canvas.texts.none?(&.starts_with?("dashboard.")).should be_true
@@ -1016,18 +1052,18 @@ describe "Dashboard のドライバのページ" do
 
   it "足アンカーの札に、次に行うことを添える" do
     missing = Dashboard::AnchorState.new(Anchor::Link::Missing, false, Anchor::Mode::Direction, 0.0)
-    card = with_driver(anchor: missing).cards[2]
+    card = with_driver(anchor: missing).sections[1].card
     card.value.should eq "ドライバなし"
     card.detail.should eq "「ドライバ」から導入できます"
 
-    card = with_driver(driver_status(Driver::Registration::Current), anchor: missing).cards[2]
+    card = with_driver(driver_status(Driver::Registration::Current), anchor: missing).sections[1].card
     card.value.should eq "再起動待ち"
 
     incompatible = Dashboard::AnchorState.new(Anchor::Link::Incompatible, false, Anchor::Mode::Direction, 0.0)
-    card = with_driver(driver_status(Driver::Registration::External), anchor: incompatible).cards[2]
+    card = with_driver(driver_status(Driver::Registration::External), anchor: incompatible).sections[1].card
     card.value.should eq "版の不一致"
     card.detail.should eq "「ドライバ」から更新できます"
-    with_driver(driver_status(Driver::Registration::Current), anchor: incompatible).cards[2].value.should eq "再起動待ち"
+    with_driver(driver_status(Driver::Registration::Current), anchor: incompatible).sections[1].card.value.should eq "再起動待ち"
   end
 
   it "ドライバのボタンを押すとページへ移り、状態、注記、ボタンを出す" do

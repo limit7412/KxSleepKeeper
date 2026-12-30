@@ -118,7 +118,8 @@ module Dashboard
 
   # 状態を、画面へ出す内容へ直す。
   #
-  # 札はトラッキング、高さの保護、睡眠モードの順に並べる。
+  # 上の札には、どの機能にも関わるトラッキングと睡眠モードを並べる。
+  # その下は機能ごとの区画に分け、高さの保護、足アンカーの順に並べる。
   class Presenter
     ACTION_REMEMBER = "action.remember_height"
     ACTION_RESTORE  = "action.restore_height"
@@ -156,23 +157,14 @@ module Dashboard
     ) : Snapshot
       Snapshot.new(
         note: "",
-        cards: [tracking(state), height(state), anchor(state.anchor, state.driver), sleep(state.oyasumivr)].compact,
-        # 5 つ並ぶので、文言はトレイメニューのものより短くしてある。
-        buttons: [
-          auto_restore_button(state.mode),
-          Button.new(t("dashboard.button.remember"), ACTION_REMEMBER),
-          Button.new(t("dashboard.button.restore"), ACTION_RESTORE),
-          # 忘れるものが無い間は押せなくする。
-          Button.new(t("dashboard.button.forget"), ACTION_FORGET, enabled: !state.remembered_height.nil?),
-          anchor_button(state.anchor),
-        ].compact,
+        cards: [tracking(state), sleep(state.oyasumivr)],
+        sections: [height_section(state), anchor_section(state)].compact,
         notice: state.notice,
         # 新しいものを上に出す。
         rows: state.history.reverse.map { |record| row(record) },
         settings: settings,
         settings_bar: bar,
         guide: guide,
-        direction: state.anchor ? direction(state.direction) : nil,
         aim: state.anchor ? aim(state.aim) : nil,
         driver: driver(state.driver),
         update: update(state.update),
@@ -416,6 +408,26 @@ module Dashboard
                     in .settling? then {t("dashboard.tracking.settling"), Tone::Warn}
                     end
       Card.new(t("dashboard.tracking.title"), value, tone, t("dashboard.tracking.lost_count", {"count" => state.lost_count.to_s}))
+    end
+
+    # 高さの保護の区画。自動の復元の切り替え、記憶、復元、記憶の削除の順にボタンを並べる。
+    private def height_section(state : State) : Section
+      Section.new(height(state), [
+        auto_restore_button(state.mode),
+        Button.new(t("dashboard.button.remember"), ACTION_REMEMBER),
+        Button.new(t("dashboard.button.restore"), ACTION_RESTORE),
+        # 忘れるものが無い間は押せなくする。
+        Button.new(t("dashboard.button.forget"), ACTION_FORGET, enabled: !state.remembered_height.nil?),
+      ])
+    end
+
+    # 足アンカーの区画。設定で無効にしている間は出さない。
+    private def anchor_section(state : State) : Section?
+      card = anchor(state.anchor, state.driver)
+      button = anchor_button(state.anchor)
+      return nil unless card && button
+
+      Section.new(card, [button], direction(state.direction))
     end
 
     private def height(state : State) : Card
