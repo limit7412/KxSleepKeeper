@@ -22,6 +22,8 @@ module Marker
     # ETrackingResult_Running_OK
     RUNNING_OK = 200
     HEAD_INDEX =   0
+    # 光の線に使う板の数。片手につき 2 枚である。
+    BEAM_SLOTS = 4
 
     def initialize(@openvr : SteamVR::OpenVRRepository)
       @table = Pointer(LibOverlay::IVROverlayFnTable).null
@@ -30,9 +32,9 @@ module Marker
       @handle = LibOverlay::OVERLAY_HANDLE_INVALID
       # 今の板へ送ってある画像。同じ画像を送り直さないために、画素の置き場所で覚える。
       @uploaded = Pointer(UInt8).null
-      # 光の線の板。左手、右手の順である。
-      @beams = [LibOverlay::OVERLAY_HANDLE_INVALID, LibOverlay::OVERLAY_HANDLE_INVALID]
-      @beam_uploaded = [false, false]
+      # 光の線の板。左手の 2 枚、右手の 2 枚の順である。
+      @beams = Array(UInt64).new(BEAM_SLOTS, LibOverlay::OVERLAY_HANDLE_INVALID)
+      @beam_uploaded = Array(Bool).new(BEAM_SLOTS, false)
     end
 
     def body(hips : Array(Int32), feet : Array(Int32)) : Body
@@ -82,13 +84,25 @@ module Marker
       return unless resolve_overlay
       table = @table
 
-      # 板の上（線の先）を機器の前（-Z）へ、板の表を機器の上（+Y）へ向け、手元の端を機器の位置へ合わせる。
-      matrix = StaticArray[
-        1_f32, 0_f32, 0_f32, 0_f32,
-        0_f32, 0_f32, 1_f32, 0_f32,
-        0_f32, -1_f32, 0_f32, (-length_m / 2.0).to_f32,
-      ]
-      {SteamVR::Hand::Left, SteamVR::Hand::Right}.each_with_index do |hand, slot|
+      # 線 1 本を、直交する 2 枚の板で出す。板は厚みが無く、1 枚では手首をひねって縁が目へ向いたときに見えなくなる。
+      # どちらの板も、板の上（線の先）を機器の前（-Z）へ向け、手元の端を機器の位置へ合わせる。
+      # 板の表は、1 枚目が機器の上（+Y）、2 枚目が機器の右（+X）を向く。
+      back = (-length_m / 2.0).to_f32
+      matrices = {
+        StaticArray[
+          1_f32, 0_f32, 0_f32, 0_f32,
+          0_f32, 0_f32, 1_f32, 0_f32,
+          0_f32, -1_f32, 0_f32, back,
+        ],
+        StaticArray[
+          0_f32, 0_f32, 1_f32, 0_f32,
+          -1_f32, 0_f32, 0_f32, 0_f32,
+          0_f32, -1_f32, 0_f32, back,
+        ],
+      }
+      BEAM_SLOTS.times do |slot|
+        hand = slot < 2 ? SteamVR::Hand::Left : SteamVR::Hand::Right
+        matrix = matrices[slot % 2]
         handle = resolve_beam(slot)
         next unless handle
         index = @openvr.controller_index(hand)
@@ -169,8 +183,8 @@ module Marker
       @table_session = @openvr.session
       @handle = LibOverlay::OVERLAY_HANDLE_INVALID
       @uploaded = Pointer(UInt8).null
-      @beams = [LibOverlay::OVERLAY_HANDLE_INVALID, LibOverlay::OVERLAY_HANDLE_INVALID]
-      @beam_uploaded = [false, false]
+      @beams = Array(UInt64).new(BEAM_SLOTS, LibOverlay::OVERLAY_HANDLE_INVALID)
+      @beam_uploaded = Array(Bool).new(BEAM_SLOTS, false)
       if @table.null?
         Log.warn { "SteamVR が #{IVROVERLAY_VERSION} に対応していないため、矢印を出せない" }
         return nil
