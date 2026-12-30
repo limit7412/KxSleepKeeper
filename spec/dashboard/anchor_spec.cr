@@ -57,4 +57,9 @@ describe Dashboard::Presenter do
     snapshot(anchor(anchored: true)).sections[1].buttons.last.label.should eq "足の固定を解除"
     snapshot(anchor).sections[1].buttons.last.action.should eq Dashboard::Presenter::ACTION_ANCHOR
   end
+
+  it "固定と解除のボタンは、固定している間だけ塗って出す" do
+    snapshot(anchor).sections[1].buttons.last.primary.should be_false
+    snapshot(anchor(anchored: true)).sections[1].buttons.last.primary.should be_true
+  end
 end

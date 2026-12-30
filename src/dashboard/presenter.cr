@@ -491,9 +491,11 @@ module Dashboard
       Button.new(t(on ? "dashboard.height.auto_on" : "dashboard.height.auto_off"), ACTION_AUTO_RESTORE, primary: on)
     end
 
+    # 足の向きの固定と解除。固定している間は塗って、文言を読まなくても固定中と見分けられるようにする。
     private def anchor_button(state : AnchorState?) : Button?
       return nil unless state
-      Button.new(state.anchored ? t("dashboard.button.release_anchor") : t("dashboard.button.anchor"), ACTION_ANCHOR)
+      label = state.anchored ? t("dashboard.button.release_anchor") : t("dashboard.button.anchor")
+      Button.new(label, ACTION_ANCHOR, primary: state.anchored)
     end
 
     private def sleep(status : OyasumiVR::Status) : Card
