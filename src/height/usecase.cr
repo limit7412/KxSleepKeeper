@@ -212,6 +212,8 @@ module Height
       @moved_before = false
       # 復帰してからの基準位置の動き。
       @motion = Motion.new
+      # 高さを覚えたときの、SteamVR への接続の番号。
+      @remembered_session = 0_i64
       # 直近のロストの前にあった高さ。手動で戻すときの戻し先に使う。
       @last_baseline_height = nil.as(Float64?)
     end
@@ -266,6 +268,7 @@ module Height
       # 使えない値は覚えない。覚えると、自動の判定がその値へ向けて書き直す。
       zero = @repository.zero_pose
       @remembered_zero = zero && zero.plausible? ? zero : nil
+      @remembered_session = @repository.session
       Log.info { "今の高さを覚えた: #{signed(height)} m、基準位置 #{@remembered_zero || "読めなかった"}" }
       ManualResult.new(ManualOutcome::Remembered, height)
     end
@@ -279,6 +282,7 @@ module Height
 
       @remembered_height = nil
       @remembered_zero = nil
+      @remembered_session = 0_i64
       Log.info { "覚えた高さを忘れた" }
       ManualResult.new(ManualOutcome::Forgotten)
     end
@@ -501,7 +505,7 @@ module Height
       # change はロストの間に変わった量、delta は戻す先との差である。記憶が無ければ 2 つは同じ値になる。
       change = -current.lift_from(baseline)
       horizontal = current.horizontal_distance_from(baseline)
-      goal = @remembered_zero
+      goal = remembered_goal
       delta = goal ? -current.lift_from(goal) : change
 
       # 書き直す前は、ロストの間に変わったかを見る。記憶した高さと違っていても、変わっていなければ書かない。
@@ -556,6 +560,16 @@ module Height
       add_record(Outcome::Corrected, delta, horizontal)
       # 書き直した結果を確かめるため、もう一度落ち着くのを待つ。
       wait_for_settle(now)
+    end
+
+    # 自動で戻すときの戻し先にする、記憶した基準位置。使えなければ nil を返し、ロスト前の高さへ戻す。
+    #
+    # 記憶した後で SteamVR へつなぎ直していたら使わない。
+    # 再起動やルームセットアップのやり直しで、生のトラッキング空間が変わっていることがある。
+    # 変わる前の空間で覚えた基準位置へ合わせると、床を誤った高さへ書き直す。
+    # HMD の高さの記憶は残す。スタンディング空間での値なので、手動の復元にはそのまま使える。
+    private def remembered_goal : ZeroPose?
+      @remembered_zero if @remembered_session == @repository.session
     end
 
     # このロストについての判定を終え、位置を溜める段階へ戻る。

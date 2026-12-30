@@ -936,6 +936,42 @@ describe Height::Usecase do
     end
   end
 
+  describe "記憶した後の SteamVR へのつなぎ直し" do
+    # つなぎ直すと、生のトラッキング空間が変わっていることがある。前の空間で覚えた基準位置は戻し先にしない。
+    it "記憶した後でつなぎ直したら、記憶した基準位置ではなくロスト前の高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.session = 2_i64
+      driver.repository.floor = -0.2
+      driver.warm_up
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.3, 1e-4)
+      driver.repository.floor.should be_close(-0.2, 1e-4)
+      driver.usecase.remembered_height.should_not be_nil
+    end
+
+    it "つなぎ直した後で記憶し直せば、その高さへ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.session = 2_i64
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.lose_for(10.seconds, shift: 0.3)
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(0.0, 1e-4)
+    end
+  end
+
   describe "#forget" do
     it "記憶を消したら、自動の復元はロスト前の高さへ戻す" do
       driver = Driver.new
