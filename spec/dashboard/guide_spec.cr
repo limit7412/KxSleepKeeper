@@ -77,7 +77,7 @@ describe Dashboard::Guide do
   it "矢印を出す秒数を案内し、0 秒なら文にも図にも矢印を出さない" do
     root = Config::Root.new
     root.anchor.marker_seconds = 8.0
-    anchor(root).lines.should contain("固定すると、足元に矢印が 8 秒出ます")
+    anchor(root).lines.should contain("固定すると、体の上に矢印が 8 秒出ます")
 
     root.anchor.marker_seconds = 0.0
     page = anchor(root)

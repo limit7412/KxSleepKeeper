@@ -21,7 +21,7 @@ Neither has been verified on a real SteamVR setup yet.
 - Shows how to operate it, following your current settings, on the how-to-use page of the same tab
 - Keeps the direction of the Standable hip and foot trackers at the direction they had when locked (requires registering a SteamVR driver)
 - Toggles the lock with a long press on the controllers and reports the result with haptics
-- Shows an arrow at your feet for a few seconds when the lock is set
+- Shows an arrow above your body for a few seconds when the lock is set
 - Notifies you inside the HMD through XSOverlay when the height is restored and when a manual action finishes
 - Reads a config file and reloads it after manual edits
 - Writes daily-rotated logs

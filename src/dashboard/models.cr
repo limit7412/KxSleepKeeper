@@ -120,7 +120,7 @@ module Dashboard
 
   # 使い方のページの図の種類。
   enum GuideFigure
-    # 足の向きの固定。寝ている人、長押しするコントローラー、足元の矢印を描く。
+    # 足の向きの固定。寝ている人、長押しするコントローラー、体の上の矢印を描く。
     Anchor
     # 高さの保護。寝ている人と、ずれた床、戻す向きを描く。
     Height
@@ -130,7 +130,7 @@ module Dashboard
   #
   # lines は図の横に並べる文、captions は図の中に添える短い文字である。
   # left と right は、長押しで押すコントローラーを図で目立たせるかを表す。
-  # marker は、足元の矢印を図に描くかを表す。
+  # marker は、体の上の矢印を図に描くかを表す。
   record GuideTab,
     key : String,
     label : String,

@@ -4,7 +4,7 @@ require "./models"
 require "./repository"
 
 module Marker
-  # 固定した向きを示す矢印を、足元に数秒だけ出す。
+  # 固定した向きを示す矢印を、体の上に数秒だけ出す。
   #
   # 置く場所は、出す時点の腰と足の位置から 1 回だけ決める。
   # 出している間に体が動いても追わない。見せたいのは固定した向きであり、それは動かない。
@@ -14,18 +14,22 @@ module Marker
     # 消える前に薄くしていく長さ。
     FADE = 1.second
 
-    # 矢印の長さの下限と上限（メートル）。腰から足までの距離をこの範囲へ収める。
-    MIN_LENGTH = 0.6
-    MAX_LENGTH = 1.2
-    # 足が無いときの長さ。
-    DEFAULT_LENGTH = 0.9
-    # 体のどれだけ下に置くか（メートル）。体と同じ高さに置くと、アバターの脚に埋もれる。
-    DROP = 0.08
+    # 矢印の長さ（メートル）。寝た姿勢で足の方を見たときに、視界の端でも分かる大きさにする。
+    LENGTH = 1.2
+    # 体のどれだけ上に置くか（メートル）。
+    # 体の下の床に置いていた版では、仰向けの利用者が矢印のあることに気づかなかった。
+    LIFT = 0.4
+    # 板の中心から頭への向きの、矢印に直交する成分がこれより短いと、表を真上へ向ける。
+    MIN_NORMAL = 0.05
     # 2 点の水平距離がこれより短いと、向きを決めない。
     MIN_DISTANCE = 0.2
 
     # 出している間に、置き場所を取り直す間隔。
     FOLLOW_INTERVAL = 100.milliseconds
+
+    # 光の線の長さ（メートル）と、出している間に出し直す間隔。
+    BEAM_LENGTH  = 1.5
+    BEAM_REFRESH = 1.second
 
     # 決めようとしている向きが変わったときに、置き直すまでに空ける間隔。
     TURN_INTERVAL = 30.milliseconds
@@ -39,6 +43,8 @@ module Marker
       @previewing = false
       @preview_heading = nil.as(Float64?)
       @next_turn = nil.as(Time::Instant?)
+      @beaming = false
+      @next_beam = nil.as(Time::Instant?)
     end
 
     def visible? : Bool
@@ -77,6 +83,25 @@ module Marker
       true
     end
 
+    # コントローラーの指す先を示す光の線を、出すか消す。向きをコントローラーで決めている間、主ループから繰り返し呼ぶ。
+    #
+    # 線はコントローラーに付けて出すので、位置を追う必要は無い。
+    # コントローラーは後からつながることがあるので、出している間は間隔を空けて出し直す。
+    def beam(on : Bool, now : Time::Instant = Time.instant) : Nil
+      unless on
+        return unless @beaming
+        @beaming = false
+        @repository.hide_beams
+        return
+      end
+
+      next_beam = @next_beam
+      return if @beaming && next_beam && now < next_beam
+      @beaming = true
+      @next_beam = now + BEAM_REFRESH
+      @repository.show_beams(Image.beam, Image::BEAM_WIDTH, Image::BEAM_HEIGHT, BEAM_LENGTH)
+    end
+
     # 向きを決めている間の矢印を消す。出していなければ何もしない。
     def end_preview : Nil
       return unless @previewing
@@ -108,6 +133,7 @@ module Marker
     end
 
     def hide : Nil
+      beam(false)
       return unless @until || @previewing
       @until = nil
       @previewing = false
@@ -157,32 +183,18 @@ module Marker
 
       feet = body.feet
       head = body.head
-      from, to, length, floor =
+      from, to =
         if feet && feet.finite?
-          distance = horizontal_distance(hips, feet)
-          {hips, feet, distance.clamp(MIN_LENGTH, MAX_LENGTH), Math.min(hips.y, feet.y)}
+          {hips, feet}
         elsif head && head.finite?
-          {head, hips, DEFAULT_LENGTH, hips.y}
+          {head, hips}
         else
           return nil
         end
 
       distance = horizontal_distance(from, to)
       return nil unless distance >= MIN_DISTANCE
-      dx = (to.x - from.x) / distance
-      dz = (to.z - from.z) / distance
-
-      # 板の上（矢印の向く先）を水平の向きへ、板の表を真上へ向ける。
-      # 列が板の右、上、表の向きで、右は「上 × 表」で決まる。
-      center_x = hips.x + dx * length / 2.0
-      center_z = hips.z + dz * length / 2.0
-      matrix = StaticArray[
-        (-dz).to_f32, dx.to_f32, 0_f32, center_x.to_f32,
-        0_f32, 0_f32, 1_f32, (floor - DROP).to_f32,
-        dx.to_f32, dz.to_f32, 0_f32, center_z.to_f32,
-      ]
-      # 画像は縦が横の 3 倍である。幅で大きさを指定するので、長さから割り戻す。
-      Placement.new(matrix, (length * Image::WIDTH / Image::HEIGHT).to_f32)
+      plate(body, hips, (to.x - from.x) / distance, (to.z - from.z) / distance)
     end
 
     # 決めた向きに沿って、板の置き方を決める。体の位置が読めなければ nil を返す。
@@ -196,17 +208,45 @@ module Marker
       origin = hips && hips.finite? ? hips : head
       return nil unless origin && origin.finite?
 
-      feet = body.feet
-      floor = feet && feet.finite? ? Math.min(origin.y, feet.y) : origin.y
-      dx = Math.sin(heading)
-      dz = Math.cos(heading)
-      length = DEFAULT_LENGTH
+      plate(body, origin, Math.sin(heading), Math.cos(heading))
+    end
+
+    # origin から水平の向き (dx, dz) へ伸びる板を、体の上に浮かせて置く。
+    #
+    # 板の上（矢印の向く先）は水平のままにし、板の表は頭の方へ向ける。
+    # 仰向けでは下から、横向きでは横から見ることになる。表を真上へ向けたままでは、寝ている目に板の裏か縁しか入らない。
+    private def self.plate(body : Body, origin : Point, dx : Float64, dz : Float64) : Placement
+      top = origin.y
+      {body.hips, body.feet}.each do |point|
+        top = Math.max(top, point.y) if point && point.finite?
+      end
+      cx = origin.x + dx * LENGTH / 2.0
+      cy = top + LIFT
+      cz = origin.z + dz * LENGTH / 2.0
+
+      # 表の向きは、板の中心から頭への向きのうち、矢印の向きに直交する成分である。
+      nx, ny, nz = 0.0, 1.0, 0.0
+      head = body.head
+      if head && head.finite?
+        vx, vy, vz = head.x - cx, head.y - cy, head.z - cz
+        along = vx * dx + vz * dz
+        vx -= dx * along
+        vz -= dz * along
+        length = Math.sqrt(vx * vx + vy * vy + vz * vz)
+        nx, ny, nz = vx / length, vy / length, vz / length if length >= MIN_NORMAL
+      end
+
+      # 列が板の右、上、表の向きで、右は「上 × 表」で決まる。
+      rx = -dz * ny
+      ry = dz * nx - dx * nz
+      rz = dx * ny
       matrix = StaticArray[
-        (-dz).to_f32, dx.to_f32, 0_f32, (origin.x + dx * length / 2.0).to_f32,
-        0_f32, 0_f32, 1_f32, (floor - DROP).to_f32,
-        dx.to_f32, dz.to_f32, 0_f32, (origin.z + dz * length / 2.0).to_f32,
+        rx.to_f32, dx.to_f32, nx.to_f32, cx.to_f32,
+        ry.to_f32, 0_f32, ny.to_f32, cy.to_f32,
+        rz.to_f32, dz.to_f32, nz.to_f32, cz.to_f32,
       ]
-      Placement.new(matrix, (length * Image::WIDTH / Image::HEIGHT).to_f32)
+      # 画像は縦が横の 3 倍である。幅で大きさを指定するので、長さから割り戻す。
+      Placement.new(matrix, (LENGTH * Image::WIDTH / Image::HEIGHT).to_f32)
     end
 
     private def self.horizontal_distance(a : Point, b : Point) : Float64

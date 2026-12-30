@@ -30,6 +30,34 @@ module Marker
     # 1 画素を縦横この数に分けて数える。図形の縁をなめらかにする。
     SAMPLES = 3
 
+    # 光の線の画像。細長い 1 色の帯で、先へ向かって薄くなる。
+    BEAM_WIDTH  =      8
+    BEAM_HEIGHT =    512
+    BEAM_RED    =  76_u8
+    BEAM_GREEN  = 195_u8
+    BEAM_BLUE   = 138_u8
+
+    @@beam : Bytes? = nil
+
+    # RGBA の画素を、上の行から順に返す。画像の上が線の先である。返した画素は書き換えないこと。
+    def self.beam : Bytes
+      @@beam ||= begin
+        pixels = Bytes.new(BEAM_WIDTH * BEAM_HEIGHT * 4)
+        BEAM_HEIGHT.times do |row|
+          # 手元（下）は濃く、先（上）は薄くする。
+          alpha = (60.0 + 195.0 * (row + 1) / BEAM_HEIGHT).round.to_u8
+          BEAM_WIDTH.times do |column|
+            offset = (row * BEAM_WIDTH + column) * 4
+            pixels[offset] = BEAM_RED
+            pixels[offset + 1] = BEAM_GREEN
+            pixels[offset + 2] = BEAM_BLUE
+            pixels[offset + 3] = alpha
+          end
+        end
+        pixels
+      end
+    end
+
     @@arrow : Bytes? = nil
 
     # RGBA の画素を、上の行から順に返す。色は透明度を掛ける前の値である。

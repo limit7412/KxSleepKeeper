@@ -109,7 +109,7 @@
   "tray.menu.release_anchor": "足の向きの固定を解除",
   "tray.menu.re_anchor": "固定し直す",
   "error.anchor": "足の向きの固定",
-  "error.marker": "足元の矢印",
+  "error.marker": "体の上の矢印",
   "error.long_press": "ボタンの長押し",
   "notify.anchor.title_ok": "足の向きの固定",
   "notify.anchor.title_failed": "足の向きを固定できませんでした",
@@ -181,7 +181,7 @@
   "settings.anchor.mode_note": "「向きだけ固定」は腰と足の向きを保ち、位置と姿勢は元の推定に従います。「完全固定」は固定した時点の姿勢をそのまま保ちます",
   "settings.anchor.follow_sleep": "睡眠モードに合わせて固定と解除を行う",
   "settings.anchor.follow_sleep_note": "OyasumiVR 連携が有効なときだけ働きます",
-  "settings.anchor.marker_seconds": "足元の矢印を出す秒数",
+  "settings.anchor.marker_seconds": "体の上の矢印を出す秒数",
   "settings.anchor.marker_note": "0 にすると矢印を出しません",
   "settings.anchor.tracking_system": "対象のトラッキングシステム名",
   "settings.choice.anchor_mode.direction": "向きだけ固定",
@@ -243,7 +243,7 @@
   "guide.anchor.hold.right": "右手の {button} を {seconds} 秒長押しで、固定と解除を切り替えます",
   "guide.anchor.hold_disabled": "長押しは切です（設定 > 操作）。状態のページのボタンで切り替えます",
   "guide.anchor.haptics": "振動は、固定で 1 回、解除で 2 回、失敗で 4 回です",
-  "guide.anchor.marker": "固定すると、足元に矢印が {seconds} 秒出ます",
+  "guide.anchor.marker": "固定すると、体の上に矢印が {seconds} 秒出ます",
   "guide.anchor.follow_sleep": "睡眠モードに入ると自動で固定します",
   "guide.anchor.lying": "横になっている間だけ働きます",
   "guide.anchor.freeze": "解除するまで、腰と足を固定した時点の姿勢で止めます",
@@ -284,7 +284,7 @@
   "dashboard.aim.fit": "今の体の向きに合わせる",
   "dashboard.aim.reset": "元に戻す",
   "dashboard.aim.save": "保存",
-  "dashboard.aim.note": "「コントローラーで向ける」を押してダッシュボードを閉じ、トリガーを引いている間、コントローラーを足を向けたい方へ向けます。足元の矢印が合ったら、固定と同じ長押しで保存して固定します。",
+  "dashboard.aim.note": "「コントローラーで向ける」を押してダッシュボードを閉じ、トリガーを引いている間、コントローラーを足を向けたい方へ向けます。体の上の矢印が合ったら、固定と同じ長押しで保存して固定します。",
   "dashboard.aim.figure_caption": "上から見た図（丸が頭、線が体）",
   "dashboard.aim.no_body": "腰と足の位置を読めていません",
   "settings.anchor.auto_lie": "横になったら自動で固定する",
@@ -387,5 +387,5 @@
   "dashboard.aim.steer_stop": "コントローラーで向けるのをやめる",
   "dashboard.aim.steering": "ダッシュボードを閉じて向けてください",
   "dashboard.aim.steer_expired": "操作が無かったため、固定方向の設定をやめました",
-  "dashboard.aim.note_grip": "「コントローラーで向ける」を押してダッシュボードを閉じ、グリップを握っている間、コントローラーを足を向けたい方へ向けます。足元の矢印が合ったら、固定と同じ長押しで保存して固定します。"
+  "dashboard.aim.note_grip": "「コントローラーで向ける」を押してダッシュボードを閉じ、グリップを握っている間、コントローラーを足を向けたい方へ向けます。体の上の矢印が合ったら、固定と同じ長押しで保存して固定します。"
 }

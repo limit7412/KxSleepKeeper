@@ -91,7 +91,7 @@ module Anchor
       @directory.body(@watch.select(&.role.hips?).map(&.index), @watch.select(&.role.foot?).map(&.index))
     end
 
-    # 姿勢を見ている機器。足元の矢印を置くのにも使う。
+    # 姿勢を見ている機器。体の上の矢印を置くのにも使う。
     def watch(now : Time::Instant = Time.instant) : Array(Target)
       refresh_watch(now) if @directory.available?
       @watch

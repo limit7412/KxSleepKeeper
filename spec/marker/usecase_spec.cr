@@ -30,6 +30,17 @@ private class FakeMarker < Marker::Repository
   def hide : Nil
     @hidden += 1
   end
+
+  getter beams = [] of Float64
+  getter beams_hidden = 0
+
+  def show_beams(pixels : Bytes, width : Int32, height : Int32, length_m : Float64) : Nil
+    @beams << length_m
+  end
+
+  def hide_beams : Nil
+    @beams_hidden += 1
+  end
 end
 
 private def lying : Marker::Body
@@ -68,35 +79,50 @@ end
 
 describe Marker::Usecase do
   describe ".place" do
-    it "腰から足への向きへ、体の少し下に板を置く" do
+    it "腰から足への向きへ、体の上に浮かせて板を置く" do
       placement = Marker::Usecase.place(lying).not_nil!
       m = placement.matrix
 
-      # 板の上の向き（2 列目）が +Z、表（3 列目）が真上を向く。
+      # 板の上の向き（2 列目）が +Z を向く。
       {m[1], m[5], m[9]}.should eq({0_f32, 0_f32, 1_f32})
-      {m[2], m[6], m[10]}.should eq({0_f32, 1_f32, 0_f32})
-      # 右手系になるように、右の向き（1 列目）は -X になる。
-      {m[0], m[4], m[8]}.should eq({-1_f32, 0_f32, 0_f32})
+      # 表（3 列目）は頭の方を向く。仰向けの頭は板より低いので、真下になる。
+      {m[2], m[6], m[10]}.should eq({0_f32, -1_f32, 0_f32})
+      # 右手系になるように、右の向き（1 列目）は +X になる。
+      {m[0], m[4], m[8]}.should eq({1_f32, 0_f32, 0_f32})
 
-      # 腰と足のあいだに置く。長さは腰から足までの 0.9 m。
+      # 腰から長さの半分だけ進んだ所の、体のいちばん高い所から 40 cm 上に置く。
       m[3].should be_close(0.0, 1e-6)
-      m[11].should be_close(0.7 + 0.45, 1e-6)
-      m[7].should be_close(0.4 - Marker::Usecase::DROP, 1e-6)
-      placement.width_m.should be_close(0.3, 1e-6)
+      m[11].should be_close(0.7 + Marker::Usecase::LENGTH / 2, 1e-6)
+      m[7].should be_close(0.45 + Marker::Usecase::LIFT, 1e-6)
+      placement.width_m.should be_close(Marker::Usecase::LENGTH / 3, 1e-6)
     end
 
-    it "斜めに寝ていれば、その向きへ回す" do
+    it "斜めに寝ていれば、その向きへ回す。頭を読めなければ、表を真上へ向ける" do
       body = Marker::Body.new(nil, Marker::Point.new(1.0, 0.4, 1.0), Marker::Point.new(2.0, 0.4, 1.0))
       m = Marker::Usecase.place(body).not_nil!.matrix
       {m[1], m[5], m[9]}.should eq({1_f32, 0_f32, 0_f32})
+      {m[2], m[6], m[10]}.should eq({0_f32, 1_f32, 0_f32})
       {m[0], m[4], m[8]}.should eq({0_f32, 0_f32, 1_f32})
+    end
+
+    it "横向きに寝て頭が板の横にあれば、表を横へ向ける" do
+      # 頭が体の線から +X へ外れ、板と同じ高さにある。
+      body = Marker::Body.new(
+        Marker::Point.new(0.5, 0.45 + Marker::Usecase::LIFT, 0.0),
+        Marker::Point.new(0.0, 0.45, 0.7), Marker::Point.new(0.0, 0.4, 1.6))
+      m = Marker::Usecase.place(body).not_nil!.matrix
+      m[2].should be_close(1.0, 1e-6)
+      m[6].should be_close(0.0, 1e-6)
+      # 右、上、表が右手系をなす。
+      right = {m[0], m[4], m[8]}
+      right[1].should be_close(1.0, 1e-6)
     end
 
     it "足が無ければ、頭から腰への向きを使う" do
       body = Marker::Body.new(Marker::Point.new(0.0, 0.5, 0.0), Marker::Point.new(0.7, 0.45, 0.0), nil)
       placement = Marker::Usecase.place(body).not_nil!
       placement.matrix[1].should eq 1_f32
-      placement.matrix[3].should be_close(0.7 + 0.45, 1e-6)
+      placement.matrix[3].should be_close(0.7 + Marker::Usecase::LENGTH / 2, 1e-6)
     end
 
     it "腰が無いか、向きが定まらなければ置かない" do
@@ -182,16 +208,16 @@ describe "Marker::Usecase の、向きを決めている間の矢印" do
     matrix[1].should be_close(1.0, 1e-6)
     matrix[9].should be_close(0.0, 1e-6)
     # 中心は、腰から長さの半分だけ進んだ所にある。
-    matrix[3].should be_close(Marker::Usecase::DEFAULT_LENGTH / 2, 1e-6)
+    matrix[3].should be_close(Marker::Usecase::LENGTH / 2, 1e-6)
     matrix[11].should be_close(0.7, 1e-6)
-    matrix[7].should be_close(0.4 - Marker::Usecase::DROP, 1e-6)
+    matrix[7].should be_close(0.45 + Marker::Usecase::LIFT, 1e-6)
   end
 
   it "腰が無ければ頭から伸ばし、頭も無ければ置かない" do
     body = Marker::Body.new(Marker::Point.new(1.0, 0.5, 2.0), nil, nil)
     placement = Marker::Usecase.place_along(body, 0.0).not_nil!
     placement.matrix[3].should be_close(1.0, 1e-6)
-    placement.matrix[11].should be_close(2.0 + Marker::Usecase::DEFAULT_LENGTH / 2, 1e-6)
+    placement.matrix[11].should be_close(2.0 + Marker::Usecase::LENGTH / 2, 1e-6)
     Marker::Usecase.place_along(Marker::Body.new(nil, nil, nil), 0.0).should be_nil
   end
 
@@ -243,5 +269,30 @@ describe "Marker::Usecase の、向きを決めている間の矢印" do
     repository.hidden.should eq 0
     usecase.step(start + 6.seconds)
     repository.hidden.should eq 1
+  end
+
+  it "光の線は、出している間は間隔を空けて出し直し、やめたら 1 回だけ消す" do
+    repository = FakeMarker.new(lying)
+    usecase = Marker::Usecase.new(repository)
+    start = Time.instant
+
+    usecase.beam(false, start)
+    repository.beams_hidden.should eq 0
+
+    usecase.beam(true, start)
+    usecase.beam(true, start + 100.milliseconds)
+    repository.beams.should eq [Marker::Usecase::BEAM_LENGTH]
+    usecase.beam(true, start + Marker::Usecase::BEAM_REFRESH)
+    repository.beams.size.should eq 2
+
+    usecase.beam(false, start + 2.seconds)
+    usecase.beam(false, start + 3.seconds)
+    repository.beams_hidden.should eq 1
+  end
+
+  it "光の線の画像は、手元が濃く、先が薄い" do
+    pixels = Marker::Image.beam
+    pixels.size.should eq Marker::Image::BEAM_WIDTH * Marker::Image::BEAM_HEIGHT * 4
+    pixels[3].should be < pixels[pixels.size - 1]
   end
 end

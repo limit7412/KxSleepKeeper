@@ -17,5 +17,11 @@ module Marker
     abstract def fade(alpha : Float64) : Nil
 
     abstract def hide : Nil
+
+    # 両手のコントローラーから、指す先（機器の前）へ伸びる光の線を出す。
+    # pixels は RGBA で、画像の上が線の先になる。length_m は線の長さである。
+    abstract def show_beams(pixels : Bytes, width : Int32, height : Int32, length_m : Float64) : Nil
+
+    abstract def hide_beams : Nil
   end
 end

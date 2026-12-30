@@ -26,7 +26,7 @@ Press "How to use" at the top right of the tab to open a page that explains the 
 The page has two tabs, "Leg anchor" and "Height". Each shows a figure on the left and short text on the right.
 
 The figures show a person lying down, seen from above at an angle, to illustrate what you see in VR.
-The "Leg anchor" figure shows which controllers to hold and where the arrow appears at your feet.
+The "Leg anchor" figure shows which controllers to hold and where the arrow appears above your body.
 The "Height" figure shows the shifted floor and the direction it is restored in.
 
 The figures and the text follow the saved settings.
