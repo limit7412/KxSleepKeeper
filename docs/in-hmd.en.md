@@ -30,6 +30,7 @@ The "Height protection" section has these buttons.
 How the remembered height is used is described in [Height protection](height.en.md).
 
 The "Leg anchor" section has the anchor state, the "Leg anchor direction" band, the button that anchors and releases, "Auto anchor", and "Set direction".
+The button that anchors and releases is filled while the legs are anchored.
 How to use them is described in [Foot direction lock](foot-anchor.en.md).
 
 If you do not want the tab, turn off "Show this tab in the SteamVR dashboard" under General in the settings and save.
