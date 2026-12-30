@@ -5,23 +5,17 @@ require "./presenter"
 module Dashboard
   # 足の固定方向の帯と、向きを決めるページ。View の続きである。
   #
-  # 帯は状態のページに出し、保存してある向きと「自動で固定」の入と切を見せる。
+  # 帯は状態のページの足アンカーの区画に出し、保存してある向きを見せる。
   # 向きを決めるページは、左に上から見た体の図、右に向きを動かすボタンを置く。
   # 向きは VR 空間でコントローラーを向けて決めるのを主にし、画面のボタンは微調整に使う。
   #
   # 図は真上から見下ろした向きで描く。画面の右がスタンディング空間の +X、画面の下が +Z である。
   # 向き（度）は +Z を 0、+X の側を正とするので、0 の矢印は下を指し、正の向きは上から見て左回りに進む。
   class View
-    # 状態のページの帯。ボタンを押した結末の行の下に置く。
-    BAND_TOP = NOTICE_Y + 18.0
-    BAND_H   = 92.0
-    BAND_GAP = 14.0
+    # 状態のページの帯。足アンカーの区画の、状態の枠の下に置く。
+    BAND_H = 78.0
     # 帯の左の小さな図の半径。
-    BAND_RING = 30.0
-    # 帯の右に並べるボタン。
-    BAND_BUTTON_W   = 208.0
-    BAND_BUTTON_H   =  48.0
-    BAND_BUTTON_GAP =  12.0
+    BAND_RING = 26.0
 
     # 向きを決めるページの、図の枠。
     AIM_TOP      =  80.0
@@ -40,13 +34,13 @@ module Dashboard
     # 注記の行の高さ。
     AIM_NOTE_LINE_H = 26.0
 
-    # 状態のページの帯を描く。locked が真なら、向きを決めるページを開くボタンを押せなくする。
-    private def direction_band(canvas : Canvas, band : DirectionBand, locked : Bool, hits : Array(Hit)) : Nil
-      width = WIDTH - MARGIN * 2
-      WIDGETS.panel(canvas, MARGIN, BAND_TOP, width, BAND_H)
+    # 状態のページの帯を描く。左に向きの小さな図、右に保存してある向きと、その使われ方を出す。
+    # 「自動で固定」と向きを決めるページを開くボタンは、区画のボタンの段に並べる（view.cr）。
+    private def direction_band(canvas : Canvas, band : DirectionBand, x : Float64, top : Float64, width : Float64) : Nil
+      WIDGETS.panel(canvas, x, top, width, BAND_H)
 
-      ring_x = MARGIN + 18.0 + BAND_RING
-      ring_y = BAND_TOP + BAND_H / 2
+      ring_x = x + 18.0 + BAND_RING
+      ring_y = top + BAND_H / 2
       canvas.arc(ring_x, ring_y, BAND_RING, 0.0, Math::PI * 2, LINE, 2.0)
       if degrees = band.degrees
         aim_arrow(canvas, ring_x, ring_y, degrees, BAND_RING - 6.0, 4.0, 9.0)
@@ -54,25 +48,13 @@ module Dashboard
         canvas.text(ring_x, ring_y, "?", HEADING_SIZE, MUTED, bold: true, align: Align::Center)
       end
 
-      buttons_w = BAND_BUTTON_W * 2 + BAND_BUTTON_GAP
-      button_x = MARGIN + width - 18.0 - buttons_w
-      button_y = BAND_TOP + (BAND_H - BAND_BUTTON_H) / 2
-      text_x = ring_x + BAND_RING + 18.0
-      text_w = button_x - 16.0 - text_x
-
-      canvas.text(text_x, BAND_TOP + 20.0, fit(canvas, band.title, SMALL_SIZE, text_w)[0], SMALL_SIZE, MUTED)
+      text_x = ring_x + BAND_RING + 16.0
+      text_w = x + width - 18.0 - text_x
+      canvas.text(text_x, top + 16.0, fit(canvas, band.title, SMALL_SIZE, text_w)[0], SMALL_SIZE, MUTED)
       value, value_size = fit(canvas, band.value, HEADING_SIZE, text_w)
-      canvas.text(text_x, BAND_TOP + 47.0, value, value_size, color(band.tone), bold: true)
+      canvas.text(text_x, top + 39.0, value, value_size, color(band.tone), bold: true)
       detail, detail_size = fit(canvas, band.detail, SMALL_SIZE, text_w)
-      canvas.text(text_x, BAND_TOP + 74.0, detail, detail_size, MUTED)
-
-      # 入のときは塗って、働いていることを見分けられるようにする。
-      WIDGETS.button(canvas, button_x, button_y, BAND_BUTTON_W, BAND_BUTTON_H, band.auto_label, primary: band.auto_on, size: SMALL_SIZE)
-      hits << Hit.new(button_x, button_y, BAND_BUTTON_W, BAND_BUTTON_H, Presenter::ACTION_AUTO_LIE)
-
-      set_x = button_x + BAND_BUTTON_W + BAND_BUTTON_GAP
-      WIDGETS.button(canvas, set_x, button_y, BAND_BUTTON_W, BAND_BUTTON_H, band.set_label, enabled: !locked, size: SMALL_SIZE)
-      hits << Hit.new(set_x, button_y, BAND_BUTTON_W, BAND_BUTTON_H, ACTION_OPEN_DIRECTION) unless locked
+      canvas.text(text_x, top + 62.0, detail, detail_size, MUTED)
     end
 
     # 向きを決めるページを描く。

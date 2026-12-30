@@ -15,13 +15,21 @@ You can check the following without taking off the HMD.
 - The OyasumiVR sleep mode
 - Recent records (how long tracking was lost, the height difference, and what was done)
 
-Below the cards is a row of buttons for the height.
+The page has cards at the top and one section per feature below them.
+The cards show what both features depend on: HMD tracking and the sleep mode.
+Below them, "Height protection" is on the left and "Leg anchor" is on the right, each with its current state and its buttons.
+While the leg anchor is disabled in the settings, only the "Height protection" section is shown.
+
+The "Height protection" section has these buttons.
 
 - "Auto restore" turns the automatic height restore on and off. It is filled while on. Pressing it saves to the config file right away. Turning it off sets the mode to "Record only"
 - "Remember height" and "Restore now" do the same as "Remember current height" and "Restore height now" in the tray menu
 - "Forget height" clears the remembered height. It cannot be pressed while nothing is remembered
 
 How the remembered height is used is described in [Height protection](height.en.md).
+
+The "Leg anchor" section has the anchor state, the "Leg anchor direction" band, the button that anchors and releases, "Auto anchor", and "Set direction".
+How to use them is described in [Foot direction lock](foot-anchor.en.md).
 
 If you do not want the tab, turn off "Show this tab in the SteamVR dashboard" under General in the settings and save.
 To bring the tab back afterwards, set `dashboard.enabled` to `true` in the config file and choose "Reload config" in the tray menu.

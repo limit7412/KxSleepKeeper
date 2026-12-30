@@ -35,7 +35,7 @@ end
 
 private def settings_snapshot(form : Dashboard::Settings) : Dashboard::Snapshot
   Dashboard::Snapshot.new(
-    note: "", cards: [] of Dashboard::Card, buttons: [] of Dashboard::Button, notice: "",
+    note: "", cards: [] of Dashboard::Card, sections: [] of Dashboard::Section, notice: "",
     rows: [] of Dashboard::Row, settings: form.tabs, settings_bar: form.bar)
 end
 

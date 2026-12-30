@@ -31,20 +31,36 @@ module Dashboard
 
     TITLE = "KxSleepKeeper"
 
-    CARD_TOP =  84.0
-    CARD_H   = 118.0
-    CARD_GAP =  16.0
+    # 上の札。どの機能にも関わる状態を、低い札で横に並べる。
+    CARD_TOP = 76.0
+    CARD_H   = 64.0
 
-    BUTTON_TOP = CARD_TOP + CARD_H + 16.0
-    BUTTON_H   = 56.0
-    BUTTON_GAP = 12.0
+    # 機能ごとの区画。見出しの下に、状態の枠、（あれば）足の固定方向の帯、ボタンを縦に積む。
+    # 区画は横に並べ、どれも同じ高さにする。
+    SECTION_GAP = 16.0
+    # 区画の見出しの中心。
+    SECTION_HEAD_Y = CARD_TOP + CARD_H + 26.0
+    SECTION_TOP    = SECTION_HEAD_Y + 18.0
+    SECTION_H      = 212.0
+    # 区画の中で積む部品の間隔。
+    SECTION_ROW_GAP = 10.0
+    # 状態の枠の高さ。
+    STATE_H = 64.0
+    # 状態と添える 1 行を上下に分けるとき、枠の中心からずらす量。
+    STACK_OFFSET = 13.0
+
+    BUTTON_GAP = 10.0
     # ボタンの縁から字までの余白。
     BUTTON_PADDING = 10.0
+    # 帯を持たない区画は、ボタンをこの段数に分けて並べる。帯を持つ区画は 1 段にする。
+    BUTTON_ROWS = 2
+    # 帯が区画のボタンの段へ足すボタンの数（「自動で固定」と、向きを決めるページを開くボタン）。
+    BAND_BUTTONS = 2
 
     # ボタンを押した結末を出す行の中心。
-    NOTICE_Y = BUTTON_TOP + BUTTON_H + 22.0
+    NOTICE_Y = SECTION_TOP + SECTION_H + 18.0
 
-    RECENT_TOP = NOTICE_Y + 34.0
+    RECENT_TOP = NOTICE_Y + 32.0
     ROW_H      = 52.0
     ROW_GAP    =  8.0
 
@@ -84,10 +100,9 @@ module Dashboard
       else
         header(canvas, snapshot, hits)
         cards(canvas, snapshot)
-        buttons(canvas, snapshot, hits)
-        band = snapshot.direction
-        direction_band(canvas, band, snapshot.aim.nil?, hits) if band
-        recent(canvas, snapshot, band ? RECENT_TOP + BAND_H + BAND_GAP : RECENT_TOP)
+        sections(canvas, snapshot, hits)
+        notice(canvas, snapshot)
+        recent(canvas, snapshot)
       end
       hits
     end
@@ -134,49 +149,128 @@ module Dashboard
       canvas.text(right, 44.0, snapshot.note, SMALL_SIZE, MUTED, align: Align::Right)
     end
 
-    # 札を横に並べ、幅を等分する。
+    # 札を横に並べる。見出しの下に状態を置き、添える 1 行は右へ寄せる。
+    # 札と区画が同じ数なら、札の幅を下の区画にそろえる。違えば等分する。
     private def cards(canvas : Canvas, snapshot : Snapshot) : Nil
       count = snapshot.cards.size
       return if count == 0
 
-      width = (WIDTH - MARGIN * 2 - CARD_GAP * (count - 1)) / count
-      snapshot.cards.each_with_index do |card, index|
-        x = MARGIN + (width + CARD_GAP) * index
-        inner = width - 36.0
+      weights = count == snapshot.sections.size ? snapshot.sections.map { |section| button_columns(section) } : Array.new(count, 1)
+      snapshot.cards.zip(columns(weights)) do |card, column|
+        x, width = column
         WIDGETS.panel(canvas, x, CARD_TOP, width, CARD_H)
-        canvas.text(x + 18.0, CARD_TOP + 26.0, fit(canvas, card.title, SMALL_SIZE, inner)[0], SMALL_SIZE, MUTED)
-        text, size = fit(canvas, card.value, HEADING_SIZE, inner)
-        canvas.text(x + 18.0, CARD_TOP + 60.0, text, size, color(card.tone), bold: true)
-        next if card.detail.empty?
-
-        detail, detail_size = fit(canvas, card.detail, SMALL_SIZE, inner)
-        canvas.text(x + 18.0, CARD_TOP + 94.0, detail, detail_size, MUTED)
+        canvas.text(x + 18.0, CARD_TOP + 20.0, fit(canvas, card.title, SMALL_SIZE, width - 36.0)[0], SMALL_SIZE, MUTED)
+        state_line(canvas, card, x, CARD_TOP + 44.0, width)
       end
     end
 
-    # ボタンを横に並べ、幅を等分する。押した結末はその下に出す。
-    private def buttons(canvas : Canvas, snapshot : Snapshot, hits : Array(Hit)) : Nil
-      count = snapshot.buttons.size
-      unless count == 0
-        width = (WIDTH - MARGIN * 2 - BUTTON_GAP * (count - 1)) / count
-        snapshot.buttons.each_with_index do |button, index|
-          x = MARGIN + (width + BUTTON_GAP) * index
-          # 字はボタンの幅へ収める。並べる数が増えると、長い文言は既定の大きさでは入らない。
-          label, size = fit(canvas, button.label, BODY_SIZE, width - BUTTON_PADDING * 2)
-          WIDGETS.button(
-            canvas, x, BUTTON_TOP, width, BUTTON_H, label,
-            enabled: button.enabled, primary: button.primary, size: size)
-          hits << Hit.new(x, BUTTON_TOP, width, BUTTON_H, button.action) if button.enabled
-        end
+    # 状態を左に、添える 1 行を右に、同じ高さで描く。y は字の中心である。
+    #
+    # stack が真なら、添える 1 行が右に収まらないとき、状態の下へ回す。上下に余白のある枠で使う。
+    private def state_line(canvas : Canvas, card : Card, x : Float64, y : Float64, width : Float64, stack : Bool = false) : Nil
+      inner = width - 36.0
+      value, size = fit(canvas, card.value, HEADING_SIZE, inner)
+      if card.detail.empty?
+        canvas.text(x + 18.0, y, value, size, color(card.tone), bold: true)
+        return
       end
+
+      room = inner - canvas.text_width(value, size) - 16.0
+      if stack && canvas.text_width(card.detail, SMALL_SIZE) > room
+        canvas.text(x + 18.0, y - STACK_OFFSET, value, size, color(card.tone), bold: true)
+        detail, detail_size = fit(canvas, card.detail, SMALL_SIZE, inner)
+        canvas.text(x + 18.0, y + STACK_OFFSET, detail, detail_size, MUTED)
+        return
+      end
+
+      canvas.text(x + 18.0, y, value, size, color(card.tone), bold: true)
+      return if room <= 0.0
+
+      detail, detail_size = fit(canvas, card.detail, SMALL_SIZE, room)
+      canvas.text(x + width - 18.0, y, detail, detail_size, MUTED, align: Align::Right)
+    end
+
+    # 区画を横に並べる。幅はボタンの列の数で分ける。等分すると、ボタンを 3 つ並べる区画で文言が収まらない。
+    private def sections(canvas : Canvas, snapshot : Snapshot, hits : Array(Hit)) : Nil
+      weights = snapshot.sections.map { |section| button_columns(section) }
+      snapshot.sections.zip(columns(weights)) do |section, column|
+        section(canvas, section, column[0], column[1], snapshot.aim.nil?, hits)
+      end
+    end
+
+    # 画面の幅を横に分け、それぞれの左端と幅を返す。weights は、それぞれに並べるボタンの列の数である。
+    # ボタン 1 つの幅がどれも同じになるように分ける。
+    private def columns(weights : Array(Int32)) : Array({Float64, Float64})
+      room = WIDTH - MARGIN * 2 - SECTION_GAP * (weights.size - 1)
+      unit = (room - BUTTON_GAP * weights.sum { |weight| weight - 1 }) / weights.sum
+      x = MARGIN
+      weights.map do |weight|
+        width = unit * weight + BUTTON_GAP * (weight - 1)
+        left = x
+        x += width + SECTION_GAP
+        {left, width}
+      end
+    end
+
+    # 区画のボタンの列の数。帯を持つ区画は、帯の 2 つのボタンを足して 1 段に並べる。
+    private def button_columns(section : Section) : Int32
+      count = section.direction ? section.buttons.size + BAND_BUTTONS : (section.buttons.size / BUTTON_ROWS).ceil.to_i
+      Math.max(count, 1)
+    end
+
+    # 区画 1 つを描く。locked が真なら、向きを決めるページを開くボタンを押せなくする。
+    private def section(canvas : Canvas, section : Section, x : Float64, width : Float64, locked : Bool, hits : Array(Hit)) : Nil
+      card = section.card
+      canvas.text(x, SECTION_HEAD_Y, fit(canvas, card.title, HEADING_SIZE, width)[0], HEADING_SIZE, TEXT, bold: true)
+
+      top = SECTION_TOP
+      WIDGETS.panel(canvas, x, top, width, STATE_H)
+      state_line(canvas, card, x, top + STATE_H / 2, width, stack: true)
+      top += STATE_H + SECTION_ROW_GAP
+
+      buttons = section.buttons
+      rows = BUTTON_ROWS
+      columns = button_columns(section)
+      if band = section.direction
+        direction_band(canvas, band, x, top, width)
+        top += BAND_H + SECTION_ROW_GAP
+        buttons += [
+          # 入のときは塗って、働いていることを見分けられるようにする。
+          Button.new(band.auto_label, Presenter::ACTION_AUTO_LIE, primary: band.auto_on),
+          Button.new(band.set_label, ACTION_OPEN_DIRECTION, enabled: !locked),
+        ]
+        rows = 1
+      end
+      button_grid(canvas, buttons, x, top, width, SECTION_TOP + SECTION_H - top, rows, columns, hits)
+    end
+
+    # ボタンを rows 段、columns 列に分け、枠（x、top、width、height）を等分して並べる。
+    private def button_grid(
+      canvas : Canvas, buttons : Array(Button), x : Float64, top : Float64, width : Float64, height : Float64,
+      rows : Int32, columns : Int32, hits : Array(Hit),
+    ) : Nil
+      button_w = (width - BUTTON_GAP * (columns - 1)) / columns
+      button_h = (height - BUTTON_GAP * (rows - 1)) / rows
+      buttons.each_with_index do |button, index|
+        bx = x + (button_w + BUTTON_GAP) * (index % columns)
+        by = top + (button_h + BUTTON_GAP) * (index // columns)
+        # 字はボタンの幅へ収める。並べる数が多い段では、長い文言は既定の大きさでは入らない。
+        label, size = fit(canvas, button.label, BODY_SIZE, button_w - BUTTON_PADDING * 2)
+        WIDGETS.button(canvas, bx, by, button_w, button_h, label, enabled: button.enabled, primary: button.primary, size: size)
+        hits << Hit.new(bx, by, button_w, button_h, button.action) if button.enabled
+      end
+    end
+
+    # ボタンを押した結末を、区画の下に出す。
+    private def notice(canvas : Canvas, snapshot : Snapshot) : Nil
       return if snapshot.notice.empty?
 
       text, size = fit(canvas, snapshot.notice, SMALL_SIZE, WIDTH - MARGIN * 2.0)
       canvas.text(MARGIN, NOTICE_Y, text, size, MUTED)
     end
 
-    # heading_y は見出しの中心である。足の固定方向の帯を出すときは、その分だけ下げる。
-    private def recent(canvas : Canvas, snapshot : Snapshot, heading_y : Float64 = RECENT_TOP) : Nil
+    private def recent(canvas : Canvas, snapshot : Snapshot) : Nil
+      heading_y = RECENT_TOP
       canvas.text(MARGIN, heading_y, @translate.call("dashboard.recent.title"), HEADING_SIZE, TEXT, bold: true)
 
       top = heading_y + 28.0
