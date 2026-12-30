@@ -217,13 +217,13 @@ module Dashboard
       end
     end
 
-    # 足元の矢印。腰から足へ向けた板を、体の下に置く（marker/usecase.cr と同じ置き方）。
+    # 体の上の矢印。腰から足へ向けた板を、体の上に浮かせて置く（marker/usecase.cr と同じ置き方）。
     private def guide_marker(canvas : Canvas, projection : GuideProjection) : Nil
-      z = GUIDE_BED_Z + 0.02
-      guide_loop(canvas, projection, [{1.0, -0.3, z}, {2.05, -0.3, z}, {2.05, 0.3, z}, {1.0, 0.3, z}], ACCENT)
-      guide_segment(canvas, projection, {1.12, 0.0, z}, {2.0, 0.0, z}, ACCENT, 4.0)
-      guide_segment(canvas, projection, {2.0, 0.0, z}, {1.76, -0.22, z}, ACCENT, 4.0)
-      guide_segment(canvas, projection, {2.0, 0.0, z}, {1.76, 0.22, z}, ACCENT, 4.0)
+      z = GUIDE_BED_Z + 0.6
+      guide_loop(canvas, projection, [{1.0, -0.2, z}, {2.2, -0.2, z}, {2.2, 0.2, z}, {1.0, 0.2, z}], ACCENT)
+      guide_segment(canvas, projection, {1.12, 0.0, z}, {2.12, 0.0, z}, ACCENT, 4.0)
+      guide_segment(canvas, projection, {2.12, 0.0, z}, {1.9, -0.15, z}, ACCENT, 4.0)
+      guide_segment(canvas, projection, {2.12, 0.0, z}, {1.9, 0.15, z}, ACCENT, 4.0)
     end
 
     # ずれた床と、戻す向き。

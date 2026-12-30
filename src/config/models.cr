@@ -144,7 +144,7 @@ module Config
     # 対象にする機器のトラッキングシステムの名前。
     property tracking_system : String = "standable"
 
-    # 固定したときに足元へ矢印を出す秒数。0 にすると出さない。
+    # 固定したときに体の上へ矢印を出す秒数。0 にすると出さない。
     property marker_seconds : Float64 = 5.0
 
     # 横になったら自動で固定し、起き上がったら解除するか。

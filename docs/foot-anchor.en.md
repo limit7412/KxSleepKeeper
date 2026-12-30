@@ -70,7 +70,7 @@ Any of these toggles the lock.
 - "Anchor leg direction" in the tray menu
 
 You get one haptic pulse when locked, two when released, and four short ones when the lock failed.
-When locked, an arrow showing the direction appears at your feet for 5 seconds.
+When locked, an arrow showing the direction appears above your body for 5 seconds.
 
 The lock only acts while you are lying down.
 When the head and hips are closer than 20 cm horizontally, which means standing or sitting, the direction cannot be determined and nothing is corrected.
@@ -93,8 +93,8 @@ Set the direction after you are lying the way you sleep.
 
 1. Press "Set direction" in the "Leg anchor direction" band of the dashboard tab
 2. Press "Point with controller". The controllers vibrate once, briefly
-3. Close the dashboard and lie down the way you usually sleep. An arrow for the direction being set is at your feet
-4. Hold the trigger and point the controller where your feet should go. While you hold it, the arrow turns to where the controller points. When you let go, the arrow stays there
+3. Close the dashboard and lie down the way you usually sleep. An arrow for the direction being set floats about 40 cm above your body. Tuck your chin and look toward your feet to see it. A line of light extends from each controller to where it points
+4. Hold the trigger and aim the line of light where your feet should go. While you hold it, the arrow turns to where the controller points. When you let go, the arrow stays there
 5. When the arrow looks right, do the same long press as for locking (both A buttons for 2 seconds by default). This saves the direction and locks to it
 
 Either hand's trigger works. If the long press button is set to the trigger, hold the grip instead of the trigger. The arrow does not move while the controller points nearly straight up or down.
@@ -104,7 +104,7 @@ If the long press is turned off, open the dashboard again and press "Save".
 ### Adjusting with the buttons on the page
 
 The buttons on the same page also move the direction, for example to fine-tune after pointing.
-While this page is open, the arrow for the direction being set also stays at your feet.
+While this page is open, the arrow for the direction being set also stays above your body.
 
 - "Match my current body direction" reads the current direction from head to feet. While locked it reads the corrected direction, so release the lock first
 - The counterclockwise and clockwise buttons turn the arrow 5 degrees at a time

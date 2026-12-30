@@ -243,7 +243,7 @@
   "guide.anchor.hold.right": "Hold {button} on the right hand for {seconds} s to anchor or release",
   "guide.anchor.hold_disabled": "Long press is off (Settings > Controls). Use the button on the status page",
   "guide.anchor.haptics": "Vibration: once when anchored, twice when released, four times on failure",
-  "guide.anchor.marker": "When anchored, an arrow appears at your feet for {seconds} s",
+  "guide.anchor.marker": "When anchored, an arrow appears above your body for {seconds} s",
   "guide.anchor.follow_sleep": "Anchors automatically when sleep mode starts",
   "guide.anchor.lying": "Only works while you are lying down",
   "guide.anchor.freeze": "Hips and legs stay in the anchored pose until you release",
@@ -284,7 +284,7 @@
   "dashboard.aim.fit": "Match my current body direction",
   "dashboard.aim.reset": "Revert",
   "dashboard.aim.save": "Save",
-  "dashboard.aim.note": "Press \"Point with controller\", close the dashboard, then hold the trigger and point the controller where your feet should go. When the arrow at your feet looks right, use the same long press as anchoring to save and anchor.",
+  "dashboard.aim.note": "Press \"Point with controller\", close the dashboard, then hold the trigger and point the controller where your feet should go. When the arrow above your body looks right, use the same long press as anchoring to save and anchor.",
   "dashboard.aim.figure_caption": "Top view (circle: head, line: body)",
   "dashboard.aim.no_body": "Hip and foot positions are not available",
   "settings.anchor.auto_lie": "Anchor automatically when lying down",
@@ -387,5 +387,5 @@
   "dashboard.aim.steer_stop": "Stop pointing with controller",
   "dashboard.aim.steering": "Close the dashboard and point",
   "dashboard.aim.steer_expired": "Stopped setting the direction because there was no input",
-  "dashboard.aim.note_grip": "Press \"Point with controller\", close the dashboard, then hold the grip and point the controller where your feet should go. When the arrow at your feet looks right, use the same long press as anchoring to save and anchor."
+  "dashboard.aim.note_grip": "Press \"Point with controller\", close the dashboard, then hold the grip and point the controller where your feet should go. When the arrow above your body looks right, use the same long press as anchoring to save and anchor."
 }

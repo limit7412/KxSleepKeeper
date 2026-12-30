@@ -1131,7 +1131,7 @@ module KxSleepKeeper
       Runtime::I18n.t(key, {"mode" => mode, "system" => @config.current.anchor.tracking_system})
     end
 
-    # 固定した向きを示す矢印を足元へ出す。出せなくても固定は働くので、失敗は握る。
+    # 固定した向きを示す矢印を体の上へ出す。出せなくても固定は働くので、失敗は握る。
     private def show_marker(targets : Array(Anchor::Target)) : Nil
       @errors.guard("error.marker") do
         hips = targets.select(&.role.hips?).map(&.index)
@@ -1352,13 +1352,14 @@ module KxSleepKeeper
       end
     end
 
-    # 足の固定方向を決めている間、決めようとしている向きの矢印を足元へ出し続ける。
+    # 足の固定方向を決めている間、決めようとしている向きの矢印を体の上へ出し続ける。
     #
     # 画面で決めている間は、画面を離れるか、ダッシュボードを閉じたら消す。
     # コントローラーで決めている間は、ダッシュボードを閉じても出し続ける。
     private def preview_direction : Nil
       aiming = @steer.active? || @dashboard.try(&.aiming?)
       unless @openvr.opened? && @anchor.settings.enabled && aiming
+        @marker.beam(false)
         @marker.end_preview
         return
       end
@@ -1366,6 +1367,8 @@ module KxSleepKeeper
       targets = @anchor.watch
       hips = targets.select(&.role.hips?).map(&.index)
       feet = targets.select(&.role.foot?).map(&.index)
+      # 光の線は、コントローラーで向きを決めている間だけ出す。
+      @marker.beam(@steer.active?)
       @marker.preview(@aim.degrees * Math::PI / 180.0, hips, feet)
     end
 

@@ -263,7 +263,8 @@ module SteamVR
       device_poses[index]?
     end
 
-    private def controller_index(hand : Hand) : UInt32?
+    # その手のコントローラーの機器の番号。コントローラーが無ければ nil を返す。
+    def controller_index(hand : Hand) : UInt32?
       return nil unless @opened
 
       role = hand.left? ? LibOpenVR::CONTROLLER_ROLE_LEFT_HAND : LibOpenVR::CONTROLLER_ROLE_RIGHT_HAND

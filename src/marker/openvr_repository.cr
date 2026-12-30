@@ -30,6 +30,9 @@ module Marker
       @handle = LibOverlay::OVERLAY_HANDLE_INVALID
       # 今の板へ送ってある画像。同じ画像を送り直さないために、画素の置き場所で覚える。
       @uploaded = Pointer(UInt8).null
+      # 光の線の板。左手、右手の順である。
+      @beams = [LibOverlay::OVERLAY_HANDLE_INVALID, LibOverlay::OVERLAY_HANDLE_INVALID]
+      @beam_uploaded = [false, false]
     end
 
     def body(hips : Array(Int32), feet : Array(Int32)) : Body
@@ -74,6 +77,65 @@ module Marker
       Proc(UInt64, Int32).new(@table.value.hide_overlay, Pointer(Void).null).call(handle)
     end
 
+    def show_beams(pixels : Bytes, width : Int32, height : Int32, length_m : Float64) : Nil
+      return unless pixels.size == width * height * 4
+      return unless resolve_overlay
+      table = @table
+
+      # 板の上（線の先）を機器の前（-Z）へ、板の表を機器の上（+Y）へ向け、手元の端を機器の位置へ合わせる。
+      matrix = StaticArray[
+        1_f32, 0_f32, 0_f32, 0_f32,
+        0_f32, 0_f32, 1_f32, 0_f32,
+        0_f32, -1_f32, 0_f32, (-length_m / 2.0).to_f32,
+      ]
+      {SteamVR::Hand::Left, SteamVR::Hand::Right}.each_with_index do |hand, slot|
+        handle = resolve_beam(slot)
+        next unless handle
+        index = @openvr.controller_index(hand)
+        unless index
+          Proc(UInt64, Int32).new(table.value.hide_overlay, Pointer(Void).null).call(handle)
+          next
+        end
+
+        unless @beam_uploaded[slot]
+          raw = Proc(UInt64, Void*, UInt32, UInt32, UInt32, Int32).new(table.value.set_overlay_raw, Pointer(Void).null)
+          next unless check("SetOverlayRaw", raw.call(handle, pixels.to_unsafe.as(Void*), width.to_u32, height.to_u32, 4_u32))
+          @beam_uploaded[slot] = true
+        end
+        width_m = Proc(UInt64, Float32, Int32).new(table.value.set_overlay_width_in_meters, Pointer(Void).null)
+        next unless check("SetOverlayWidthInMeters", width_m.call(handle, (length_m * width / height).to_f32))
+        transform = Proc(UInt64, UInt32, Float32*, Int32).new(
+          table.value.set_overlay_transform_tracked_device_relative, Pointer(Void).null)
+        next unless check("SetOverlayTransformTrackedDeviceRelative", transform.call(handle, index, matrix.to_unsafe))
+        check("ShowOverlay", Proc(UInt64, Int32).new(table.value.show_overlay, Pointer(Void).null).call(handle))
+      end
+    end
+
+    def hide_beams : Nil
+      return unless current_overlay
+      @beams.each do |handle|
+        next if handle == LibOverlay::OVERLAY_HANDLE_INVALID
+        Proc(UInt64, Int32).new(@table.value.hide_overlay, Pointer(Void).null).call(handle)
+      end
+    end
+
+    # 光の線の板を返す。無ければ作る。関数テーブルは resolve_overlay で取ってあること。
+    private def resolve_beam(slot : Int32) : UInt64?
+      handle = @beams[slot]
+      return handle unless handle == LibOverlay::OVERLAY_HANDLE_INVALID
+
+      key = "#{OVERLAY_KEY}.beam#{slot}"
+      create = Proc(UInt8*, UInt8*, UInt64*, Int32).new(@table.value.create_overlay, Pointer(Void).null)
+      error = create.call(key.to_unsafe, "#{OVERLAY_NAME} Beam".to_unsafe, pointerof(handle))
+      if error == LibOverlay::OVERLAY_ERROR_KEY_IN_USE
+        find = Proc(UInt8*, UInt64*, Int32).new(@table.value.find_overlay, Pointer(Void).null)
+        error = find.call(key.to_unsafe, pointerof(handle))
+      end
+      return nil unless check("CreateOverlay", error)
+
+      @beams[slot] = handle
+    end
+
     # 追跡できている機器の位置の平均。1 つも無ければ nil を返す。
     private def average(poses : Array(SteamVR::DevicePose), indices : Array(Int32)) : Point?
       x = y = z = 0.0
@@ -107,6 +169,8 @@ module Marker
       @table_session = @openvr.session
       @handle = LibOverlay::OVERLAY_HANDLE_INVALID
       @uploaded = Pointer(UInt8).null
+      @beams = [LibOverlay::OVERLAY_HANDLE_INVALID, LibOverlay::OVERLAY_HANDLE_INVALID]
+      @beam_uploaded = [false, false]
       if @table.null?
         Log.warn { "SteamVR が #{IVROVERLAY_VERSION} に対応していないため、矢印を出せない" }
         return nil
