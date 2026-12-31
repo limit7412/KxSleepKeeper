@@ -22,6 +22,28 @@ describe Height::HmdSample do
 end
 
 describe Height::ZeroPose do
+  describe "#at_height_of" do
+    it "高さだけを相手に合わせ、水平の位置は変えない" do
+      here = Height::ZeroPose.new(StaticArray[
+        1_f32, 0_f32, 0_f32, 0.5_f32,
+        0_f32, 1_f32, 0_f32, 2_f32,
+        0_f32, 0_f32, 1_f32, -0.3_f32,
+      ])
+      there = Height::ZeroPose.new(StaticArray[
+        1_f32, 0_f32, 0_f32, 1.5_f32,
+        0_f32, 1_f32, 0_f32, 0.6_f32,
+        0_f32, 0_f32, 1_f32, 0.9_f32,
+      ])
+
+      moved = here.at_height_of(there)
+
+      moved.translation.x.should be_close(0.5, 1e-6)
+      moved.translation.y.should be_close(0.6, 1e-6)
+      moved.translation.z.should be_close(-0.3, 1e-6)
+      moved.lift_from(there).should be_close(0.0, 1e-6)
+    end
+  end
+
   describe "#raised" do
     it "回転が無ければ平行移動の高さだけが動く" do
       pose = Height::ZeroPose.identity.raised(0.4)

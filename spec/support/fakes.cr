@@ -137,12 +137,16 @@ module Fakes
     property connected : Bool = true
     # スタンディング空間の原点の高さ。プレイスペースがずれたことを真似るときに変える。
     property floor : Float64 = 0.0
-    # zero_pose が返す値。nil なら floor から作る。異常な値を真似るときに入れる。
+    # スタンディング空間の原点の横の位置。プレイスペースが横へずれたことを真似るときに変える。
+    property side : Float64 = 0.0
+    # zero_pose が返す値。nil なら floor と side から作る。異常な値を真似るときに入れる。
     property zero_pose_override : Height::ZeroPose? = nil
     property unreadable : Bool = false
     property fail_write : Bool = false
-    # 書いた値が効かない状況を真似る。ほかのアプリが書き戻す場合にあたる。
+    # 書いても基準位置が変わらない状況を真似る。ほかのアプリが書き戻す場合にあたる。
     property ignore_write : Bool = false
+    # 確定できたと返すのに基準位置が変わらない書き込みの残り回数。SteamVR が確定を取りこぼす場合にあたる。
+    property drop_writes : Int32 = 0
     property writes : Array(Height::ZeroPose) = [] of Height::ZeroPose
 
     def available? : Bool
@@ -150,19 +154,28 @@ module Fakes
     end
 
     def hmd_sample : Height::HmdSample?
-      position = Height::Position.new(@head.x, @head.y - @floor, @head.z)
+      position = Height::Position.new(@head.x - @side, @head.y - @floor, @head.z)
       Height::HmdSample.new(position, @tracking_result, @pose_valid, @connected)
     end
 
     def zero_pose : Height::ZeroPose?
       return nil if @unreadable
-      @zero_pose_override || Height::ZeroPose.identity.raised(@floor)
+      @zero_pose_override || begin
+        m = Height::ZeroPose.identity.raised(@floor).m
+        m[3] = @side.to_f32
+        Height::ZeroPose.new(m)
+      end
     end
 
     def write_zero_pose(pose : Height::ZeroPose) : Bool
       return false if @fail_write
       @writes << pose
-      @floor = pose.translation.y unless @ignore_write
+      if @drop_writes > 0
+        @drop_writes -= 1
+      elsif !@ignore_write
+        @floor = pose.translation.y
+        @side = pose.translation.x
+      end
       true
     end
 
