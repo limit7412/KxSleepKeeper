@@ -21,10 +21,11 @@ The following have been verified on real hardware.
 - Installing the driver and having SteamVR load it
 - The manual foot lock. It picks the Standable hip, chest, knee and foot trackers and rotates them to the saved direction. On the Lighthouse setup the lock held for a whole night (about 7 hours)
 - Tracking losses during sleep are not mistaken for a height shift (in record-only mode)
+- Restoring the height automatically when SteamVR reloaded the standing zero pose during sleep and the height changed (once, on the Lighthouse setup)
 
 The following have not been verified yet.
 
-- Restoring the height automatically. No case of the height shifting by itself has been recorded so far, which is why the default only records
+- Restoring the horizontal position together with the height. This was added after the recorded height restore, and the version with it has not run on real hardware. Because it has been verified so few times, the default only records
 - How the automatic lock on lying down behaves over a whole night
 - How the arrow above the body and the controller beams look, and how easy the dashboard status page is to press
 
@@ -74,8 +75,8 @@ Installing and removing the driver, the lock actions and the settings are in [Fo
 
 ### Height protection
 
-When the HMD loses tracking and recovers, KxSleepKeeper compares the standing zero pose of the play space with the one just before tracking was lost and detects a shift in height.
-By default it only records the shift. Turn on "Auto restore" in the dashboard tab to restore the original height.
+When the HMD loses tracking and recovers, KxSleepKeeper compares the standing zero pose of the play space with the one just before tracking was lost and detects a shift in height or horizontal position.
+By default it only records the shift. Turn on "Auto restore" in the dashboard tab to put it back where it was just before the loss.
 
 - "Remember height" stores the height and the restore button brings it back by hand. The remembered height is also the target of the automatic restore
 - There is a setting to restore automatically only while the OyasumiVR sleep mode is on

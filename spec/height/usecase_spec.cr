@@ -193,7 +193,7 @@ describe Height::Usecase do
       driver.usecase.history.should be_empty
       driver.usecase.phase.should eq Height::Usecase::Phase::Settling
 
-      driver.run(2.seconds)
+      driver.run(3.seconds)
       driver.outcomes.should eq [Height::Outcome::Corrected]
     end
 
@@ -233,10 +233,58 @@ describe Height::Usecase do
       driver.lose_for(10.seconds, shift: 0.42)
       driver.run(30.seconds)
 
-      corrected = Array.new(Height::Usecase::MAX_ATTEMPTS, Height::Outcome::Corrected)
-      driver.outcomes.should eq corrected + [Height::Outcome::GaveUp]
+      driver.outcomes.should eq [Height::Outcome::GaveUp]
       driver.repository.writes.size.should eq Height::Usecase::MAX_ATTEMPTS
       driver.usecase.phase.should eq Height::Usecase::Phase::Tracking
+    end
+
+    # 確定できたと返っても、基準位置が変わらないことがある。
+    it "書いても基準位置が変わらなければ、設定の時間を待たずに確かめて書き直す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.drop_writes = 1
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds + Height::Usecase::VERIFY_AFTER + 200.milliseconds)
+
+      driver.repository.writes.size.should eq 2
+      driver.seen_height.should be_close(1.0, 1e-4)
+    end
+
+    it "書き直しが 2 回になっても、記録は 1 件にする" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.drop_writes = 1
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(20.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.usecase.history.last.height_delta.should be_close(0.42, 1e-4)
+      driver.repository.writes.size.should eq 2
+    end
+
+    it "書いた後、戻ったことを確かめるまでは記録しない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds + 300.milliseconds)
+
+      driver.repository.writes.size.should eq 1
+      driver.usecase.history.should be_empty
+      driver.usecase.phase.should eq Height::Usecase::Phase::Settling
+    end
+
+    it "2 回目から後の書き直しは、設定の時間を空ける" do
+      driver = Driver.new
+      driver.warm_up
+      driver.repository.ignore_write = true
+
+      driver.lose_for(10.seconds, shift: 0.42)
+      driver.run(5.seconds + Height::Usecase::VERIFY_AFTER + 4.seconds)
+
+      driver.repository.writes.size.should eq 2
     end
 
     it "復帰後に基準位置を読めなければ書かない" do
@@ -672,6 +720,125 @@ describe Height::Usecase do
       end
 
       driver.usecase.history.size.should eq Height::Usecase::HISTORY_LIMIT
+    end
+  end
+
+  describe "水平の位置の復元" do
+    it "高さと一緒に水平の位置がずれていれば、両方をロスト前へ戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.floor -= 1.5
+      driver.repository.side += 0.37
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(0.0, 1e-4)
+      driver.repository.side.should be_close(0.0, 1e-4)
+      record = driver.usecase.history.last
+      record.height_delta.should be_close(1.5, 1e-4)
+      record.horizontal_delta.should be_close(0.37, 1e-4)
+    end
+
+    it "水平の位置だけがずれた場合も戻す" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.side += 0.37
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.side.should be_close(0.0, 1e-4)
+      driver.repository.floor.should be_close(0.0, 1e-4)
+    end
+
+    it "水平のずれが下限より小さければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.side += 0.03
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Unchanged]
+      driver.repository.writes.should be_empty
+    end
+
+    it "水平のずれが上限より大きければ書かない" do
+      driver = Driver.new
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.floor -= 0.3
+      driver.repository.side += 3.5
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::OutOfRange]
+      driver.repository.writes.should be_empty
+    end
+
+    it "観察だけの設定では、水平のずれを記録して何も書かない" do
+      driver = Driver.new(mode: Height::Mode::Observe)
+      driver.warm_up
+
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.side += 0.37
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Observed]
+      driver.usecase.history.last.horizontal_delta.should be_close(0.37, 1e-4)
+      driver.repository.writes.should be_empty
+    end
+
+    # 記憶するのは高さである。記憶した後で横へ動かした操作は、そのまま受け入れる。
+    it "記憶があっても、水平の位置は記憶したときではなくロスト前へ戻す" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.1
+      driver.repository.side += 0.5
+      driver.run(5.seconds)
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.floor -= 0.3
+      driver.repository.side += 0.37
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(0.0, 1e-4)
+      driver.repository.side.should be_close(0.5, 1e-4)
+    end
+
+    it "ロストの間に水平の位置だけが変わり、高さが記憶と違っていれば、高さも記憶へ合わせる" do
+      driver = Driver.new
+      driver.warm_up
+      driver.usecase.remember
+
+      driver.repository.floor -= 0.1
+      driver.run(5.seconds)
+      driver.repository.lose
+      driver.run(3.seconds)
+      driver.repository.side += 0.37
+      driver.repository.regain
+      driver.run(12.seconds)
+
+      driver.outcomes.should eq [Height::Outcome::Corrected]
+      driver.repository.floor.should be_close(0.0, 1e-4)
+      driver.repository.side.should be_close(0.0, 1e-4)
     end
   end
 

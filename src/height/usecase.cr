@@ -10,10 +10,14 @@ module Height
   # 1. トラッキングできている間、基準位置を短い窓に溜める。
   # 2. トラッキングを失ったら、窓から「ロスト前の基準位置」を決めて固定する。
   # 3. 復帰したら、設定の時間だけ待ってから基準位置を読む。ロストが MIN_LOST に満たなければ、判定せずに 1 へ戻る。
-  # 4. 高さの差が下限と上限の間にあれば、差の分だけ基準位置を戻す。
+  # 4. 高さか水平の距離の差が下限以上で、どちらも上限以下なら、ロスト前の基準位置を書き戻す。
   #    ただし、ロストの前後で基準位置が滑らかに動いていたら、利用者の操作と見て戻さない。
-  #    高さを記憶してあれば、戻す先はロスト前の高さではなく、記憶したときの基準位置の高さにする。
-  # 5. 戻した後にもう一度読み、戻っていなければ回数の上限まで繰り返す。
+  #    高さを記憶してあれば、高さだけはロスト前の値ではなく、記憶したときの基準位置の値にする。
+  # 5. 書いた後にもう一度読み、戻っていれば記録する。戻っていなければ回数の上限まで書き直す。
+  #
+  # 戻すのは高さ、水平の位置、向きの 3 つである。
+  # SteamVR が部屋の設定を読み直すと、基準位置は保存してあった値へ丸ごと替わる。
+  # 高さだけを戻すと、寝ている場所が横へずれたまま残る。
   #
   # 書き直すかどうかは基準位置の変化だけで決め、HMD の位置では決めない。
   # ロストして復帰しただけで基準位置が変わっていなければ、HMD がどこに見えていても書かない。
@@ -26,7 +30,7 @@ module Height
   # 復帰してから判定するまでの待ちの間は、この 2 つを動き方で区別する。
   # 手でプレイスペースを動かすと、基準位置は何拍もかけて少しずつ動く。
   # SteamVR が基準位置を読み直したときは、1 拍で別の値へ替わる。
-  # 判定の根拠にした記録は 1 晩ぶんで、読み直しで替わった例はその中に無い。1 拍で替わるというのは推定である。
+  # 読み直しの実例は純正の Lighthouse ドライバでの 1 回だけで、そのときはロストの間に替わり、復帰した時点で別の値になっていた。
   #
   # HMD の位置も溜めるが、使うのは手動で戻すときの戻し先とログだけである。
   #
@@ -70,6 +74,17 @@ module Height
     # 書き直した後で、高さを変えているほかのアプリが自分の値を書き戻すことがある。
     # 何度でも書き直すと、そのアプリと交互に書き続けることになる。
     MAX_ATTEMPTS = 3
+
+    # 最初に書いてから、戻ったかを確かめるまでに待つ長さ。
+    #
+    # SteamVR が確定を受け付けたと返しても、基準位置が変わらないことがある。
+    # 記録にある 1 例では、部屋の設定の読み直しから 5.1 秒後の確定で基準位置が変わらず、同じ値の 2 回目で変わった。
+    # 2 回目の確定は 0.1 秒以内に読み取りへ現れていたので、設定の待ち時間ぶんは待たずに確かめる。
+    # MARGIN より短くはしない。判定は、直前の MARGIN の間の値が揃っていることを見る。
+    #
+    # 2 回目から後は設定の待ち時間だけ空ける。1 回目で変わらなかった理由が分かっておらず、
+    # 読み直しからの時間が関わっているなら、続けて書いても同じ結果になる。
+    VERIFY_AFTER = 1.second
 
     # これより短いロストは判定しない。
     #
@@ -204,6 +219,10 @@ module Height
       @recovered_at = nil.as(Time::Instant?)
       # このロストについて書き直した回数。
       @attempts = 0
+      # 復帰か書き直しから、判定までに待つ長さ。
+      @wait = Time::Span.zero
+      # 最初に書き直す前に見た、戻す先との高さの差と水平の距離。戻ったことを確かめた後で記録に使う。
+      @corrected = {0.0, 0.0}
       # このロストを回数とログに数えたか。MIN_LOST を過ぎたときに数える。
       @counted = false
       # 落ち着くのを待っている間に失い直したロストか。
@@ -473,8 +492,9 @@ module Height
       @motion.feed(ZeroSample.new(now, pose)) if pose
     end
 
-    private def wait_for_settle(now : Time::Instant) : Nil
+    private def wait_for_settle(now : Time::Instant, wait : Time::Span = @settings.settle) : Nil
       @recovered_at = now
+      @wait = wait
       clear_windows
       @motion.gap
       @phase = Phase::Settling
@@ -483,7 +503,7 @@ module Height
     private def settle(now : Time::Instant, sample : HmdSample) : Nil
       feed(now, push(now, sample))
       recovered_at = @recovered_at
-      return if recovered_at && now - recovered_at < @settings.settle
+      return if recovered_at && now - recovered_at < @wait
 
       judge(now)
     end
@@ -501,37 +521,46 @@ module Height
       # 基準位置がまだ動いている。止まってから比べる。
       return unless recent.all? { |pose| pose.lift_from(current).abs < STABLE_EPSILON }
 
-      # 原点が上がると低く見える。記録と書き直しは、見える高さの向きで扱う。
-      # change はロストの間に変わった量、delta は戻す先との差である。記憶が無ければ 2 つは同じ値になる。
-      change = -current.lift_from(baseline)
-      horizontal = current.horizontal_distance_from(baseline)
+      # 戻す先は、ロスト前の基準位置である。記憶があれば、高さだけを記憶したときの値にする。
+      # 水平の位置と向きに記憶を使わないのは、記憶した後でプレイスペースを横へ動かす操作を受け入れるためである。
       goal = remembered_goal
-      delta = goal ? -current.lift_from(goal) : change
+      target = goal ? baseline.at_height_of(goal) : baseline
 
-      # 書き直す前は、ロストの間に変わったかを見る。記憶した高さと違っていても、変わっていなければ書かない。
-      # トラッキングできている間の変化は、利用者の操作として受け入れてある。
+      # 原点が上がると低く見える。記録は、見える高さの向きで扱う。
+      # change はロストの間に変わった量、delta は戻す先との差である。記憶が無ければ 2 つは同じ値になる。
+      # 戻す先はロスト前の基準位置と高さだけが違うので、水平の距離はどちらから測っても同じである。
+      change = -current.lift_from(baseline)
+      delta = -current.lift_from(target)
+      horizontal = current.horizontal_distance_from(baseline)
+      minimum = @settings.min_correction
+
       # 書き直した後の確認では、戻す先に届いたかを見る。
-      if (@attempts == 0 ? change : delta).abs < @settings.min_correction
-        # 書き直した後の確認で戻っていた場合は、書き直したときに記録してある。
-        finish(Outcome::Unchanged, change, horizontal) if @attempts == 0
-        @phase = Phase::Tracking
+      if @attempts > 0 && delta.abs < minimum && horizontal < minimum
+        finish(Outcome::Corrected, *@corrected)
         return
       end
 
-      # 利用者が動かした高さは、設定に依らず戻さない。観察だけの設定でも、ずれとは記録しない。
+      # 書き直す前は、ロストの間に変わったかを見る。記憶した高さと違っていても、変わっていなければ書かない。
+      # トラッキングできている間の変化は、利用者の操作として受け入れてある。
+      if @attempts == 0 && change.abs < minimum && horizontal < minimum
+        finish(Outcome::Unchanged, change, horizontal)
+        return
+      end
+
+      # 利用者が動かした位置は、設定に依らず戻さない。観察だけの設定でも、ずれとは記録しない。
       if @moved_before || @motion.gradual?
         finish(Outcome::Moved, change, horizontal)
         return
       end
 
-      # ロストの間に変わったが、変わった先が記憶した高さだった。書き直すものが無い。
-      if delta.abs < @settings.min_correction
+      # ロストの間に高さだけが変わったが、変わった先が記憶した高さだった。書き直すものが無い。
+      if delta.abs < minimum && horizontal < minimum
         Log.info { "ロストの間に基準位置による高さが #{signed(change)} m 変わったが、記憶した高さとの差は下限に満たない" }
         finish(Outcome::Unchanged, delta, horizontal)
         return
       end
 
-      if delta.abs > @settings.max_correction
+      if delta.abs > @settings.max_correction || horizontal > @settings.max_correction
         finish(Outcome::OutOfRange, delta, horizontal)
         return
       end
@@ -551,15 +580,19 @@ module Height
         return
       end
 
-      unless shift(delta)
+      unless move_to(target)
         finish(Outcome::WriteFailed, delta, horizontal)
         return
       end
 
+      @corrected = {delta, horizontal} if @attempts == 0
       @attempts += 1
-      add_record(Outcome::Corrected, delta, horizontal)
-      # 書き直した結果を確かめるため、もう一度落ち着くのを待つ。
-      wait_for_settle(now)
+      Log.info do
+        "基準位置を書き直した（#{@attempts} 回目）。戻ったかを確かめる: " \
+        "基準位置による高さの差 #{signed(delta)} m、基準位置の水平の差 #{signed(horizontal)} m"
+      end
+      # 書いた値で基準位置が変わったかは、読み直すまで分からない。確かめてから記録する。
+      wait_for_settle(now, @attempts == 1 ? VERIFY_AFTER : @settings.settle)
     end
 
     # 自動で戻すときの戻し先にする、記憶した基準位置。使えなければ nil を返し、ロスト前の高さへ戻す。
@@ -593,30 +626,43 @@ module Height
         if (@hmd_delta || 0.0).abs >= @settings.min_correction
           Log.info { "復帰した。基準位置は変わらず、HMD の位置だけが変わっている。基準位置には触れない: #{detail}" }
         else
-          Log.info { "復帰した。高さは変わっていない: #{detail}" }
+          Log.info { "復帰した。基準位置は変わっていない: #{detail}" }
         end
       in .moved?
-        Log.info { "復帰した。高さが変わっているが、基準位置が滑らかに動いていたため、利用者の操作と見て書き込まない: #{detail}" }
+        Log.info { "復帰した。基準位置が変わっているが、滑らかに動いていたため、利用者の操作と見て書き込まない: #{detail}" }
       in .observed?
-        Log.info { "復帰した。高さがずれているが、観察だけの設定のため書き込まない: #{detail}" }
+        Log.info { "復帰した。基準位置がずれているが、観察だけの設定のため書き込まない: #{detail}" }
       in .corrected?
-        Log.info { "復帰した。高さを戻した（#{@attempts} 回目）: #{detail}" }
+        Log.info { "復帰した。基準位置を戻した（書き直し #{@attempts} 回）: #{detail}" }
       in .not_sleeping?
-        Log.info { "復帰した。高さがずれているが、睡眠モードではないため書き込まない: #{detail}" }
+        Log.info { "復帰した。基準位置がずれているが、睡眠モードではないため書き込まない: #{detail}" }
       in .out_of_range?
         Log.warn { "復帰した。ずれが上限 #{@settings.max_correction} m を超えているため書き込まない: #{detail}" }
       in .no_baseline?
         Log.info { "復帰した。ロストの前か復帰の後に基準位置を読めなかったため比べられない: #{detail}" }
       in .write_failed?
-        Log.error { "復帰した。高さがずれているが、基準位置を書き直せなかった: #{detail}" }
+        Log.error { "復帰した。基準位置がずれているが、書き直せなかった: #{detail}" }
       in .gave_up?
-        Log.warn { "復帰した。#{MAX_ATTEMPTS} 回書き直しても高さが戻らないため打ち切る: #{detail}" }
+        Log.warn { "復帰した。#{MAX_ATTEMPTS} 回書き直しても基準位置が戻らないため打ち切る: #{detail}" }
       end
       @on_record.call(record)
     end
 
     # 基準位置を動かして、HMD の高さを delta だけ下げる。
     private def shift(delta : Float64) : Bool
+      rewrite { |pose| pose.raised(delta) }
+    end
+
+    # 基準位置を target へ書き換える。
+    private def move_to(target : ZeroPose) : Bool
+      rewrite { target }
+    end
+
+    # 今の基準位置を読み、ブロックが返した値へ書き換える。
+    #
+    # 書く値が今の値に依らないときも、先に読む。読み取りは作業用の値を今の値へ戻すので、
+    # 読まずに確定すると、プレイエリアの境界などを古い作業用の値で上書きしうる。
+    private def rewrite(& : ZeroPose -> ZeroPose) : Bool
       pose = @repository.zero_pose
       return false unless pose
 
@@ -625,7 +671,7 @@ module Height
         return false
       end
 
-      updated = pose.raised(delta)
+      updated = yield pose
       # 元の値をログへ残す。書き直しは SteamVR の設定として確定するため、
       # 誤って動かしたときに手で戻す材料が要る。
       Log.info { "基準位置を書き直す: #{pose} -> #{updated}" }

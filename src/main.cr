@@ -1067,7 +1067,7 @@ module KxSleepKeeper
 
     # 自動の判定の結末を XSOverlay へ出す。
     #
-    # 出すのは、高さを動かしたときと、動かすべきなのに動かせなかったときだけである。
+    # 出すのは、基準位置を戻したときと、戻すべきなのに戻せなかったときだけである。
     # 睡眠モードの間は出さない。寝ている人の目の前に通知を出すことになる。
     # 睡眠モードを読んでいない場合は寝ているかが分からないので、音を鳴らさずに出す。
     private def notify_record(record : Height::Record) : Nil
@@ -1080,7 +1080,7 @@ module KxSleepKeeper
       return unless key
       return if @oyasumivr.enabled? && @oyasumivr.state.asleep?
 
-      value = {"value" => "%.2f" % record.height_delta.abs}
+      value = {"value" => "%.2f" % record.height_delta.abs, "horizontal" => "%.2f" % record.horizontal_delta}
       @xsoverlay.notify(XSOverlay::Notification.new(
         Runtime::I18n.t("#{key}.title"), Runtime::I18n.t("#{key}.body", value), silent: true))
     rescue exception
